@@ -105,8 +105,7 @@ test("pgJsonObject and sqliteJsonObject bind object keys as parameters (zero sql
     assert.equal(compiled.params.includes(evilKey), true);
 
     const rows = q.all();
-    const parsed = JSON.parse(rows[0]!.obj) as Record<string, unknown>;
-    assert.equal(parsed[evilKey], "Safe");
+    assert.equal(rows[0]!.obj[evilKey], "Safe");
   } finally {
     sq.close();
   }

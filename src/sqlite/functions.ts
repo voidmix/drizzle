@@ -1,36 +1,57 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import type { LiteralUnion } from "type-fest";
+import type { LiteralUnion, Simplify } from "type-fest";
 import { buildCastExpr } from "../core/_internal.js";
+import type { InferSqlValue } from "../sql/utils.js";
 
 export type SqliteCastType = LiteralUnion<"TEXT" | "INTEGER" | "REAL" | "NUMERIC" | "BLOB", string>;
 
-/**
- * Builds a typed SQLite `CAST(expr AS <sqliteType>)` SQL expression.
- */
-export function sqliteCast<T = unknown>(expr: SQLWrapper, sqliteType: SqliteCastType): SQL<T> {
-  return buildCastExpr<T>(expr, sqliteType);
+function parseSqliteJson<T>(value: unknown): T {
+  return (typeof value === "string" ? JSON.parse(value) : value) as T;
 }
 
+/** Builds a typed SQLite `CAST(expr AS <sqliteType>)` SQL expression. */
+export const sqliteCast = <T = unknown>(expr: SQLWrapper, sqliteType: SqliteCastType): SQL<T> =>
+  buildCastExpr<T>(expr, sqliteType);
+
+/** Builds a typed SQLite string concatenation expression using `||`. */
+export function sqliteConcat(...exprs: readonly (SQLWrapper | string)[]): SQL<string> {
+  if (exprs.length === 0) return sql<string>`''`;
+  return sql<string>`(${sql.join(
+    exprs.map((e) => sql`${e}`),
+    sql` || `,
+  )})`;
+}
+
+/** Builds a typed SQLite `INSTR(str, substr)` SQL expression (1-based index, 0 if not found). */
+export const sqliteInstr = (str: SQLWrapper, substr: SQLWrapper | string): SQL<number> =>
+  sql<number>`INSTR(${str}, ${substr})`.mapWith(Number);
+
 /**
- * Builds a typed SQLite `json_object(...)` SQL expression.
+ * Builds a typed SQLite `json_object(...)` SQL expression with automatic JSON parsing
+ * and inferred field value types (consistent with `pgJsonObject`).
  */
 export function sqliteJsonObject<TShape extends Record<string, SQLWrapper>>(
   shape: TShape,
-): SQL<string> {
+): SQL<Simplify<{ [K in keyof TShape]: InferSqlValue<TShape[K]> }>> {
+  type TResult = Simplify<{ [K in keyof TShape]: InferSqlValue<TShape[K]> }>;
   const entries = Object.entries(shape);
   if (entries.length === 0) {
-    return sql<string>`'{}'`;
+    return sql<TResult>`'{}'`.mapWith((val) => parseSqliteJson<TResult>(val));
   }
   const args: SQL[] = [];
   for (const [key, expr] of entries) {
     args.push(sql`${key}`, sql`${expr}`);
   }
-  return sql<string>`json_object(${sql.join(args, sql`, `)})`;
+  return sql<TResult>`json_object(${sql.join(args, sql`, `)})`.mapWith((val) =>
+    parseSqliteJson<TResult>(val),
+  );
 }
 
 /**
- * Builds a typed SQLite `coalesce(json_group_array(expr), '[]')` SQL expression.
+ * Builds a typed SQLite `coalesce(json_group_array(expr), '[]')` SQL expression with automatic
+ * JSON array parsing and inferred element types (consistent with `pgJsonAgg`).
  */
-export function sqliteJsonAgg(expr: SQLWrapper): SQL<string> {
-  return sql<string>`coalesce(json_group_array(${expr}), '[]')`;
-}
+export const sqliteJsonAgg = <TExpr extends SQLWrapper>(expr: TExpr): SQL<InferSqlValue<TExpr>[]> =>
+  sql<InferSqlValue<TExpr>[]>`coalesce(json_group_array(${expr}), '[]')`.mapWith((val) =>
+    parseSqliteJson<InferSqlValue<TExpr>[]>(val),
+  );

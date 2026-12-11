@@ -91,6 +91,8 @@ export interface SqliteClient<
   ): SqliteRepository<TTable, TIdColumn["_"]["data"]>;
   /** Runs synchronous Drizzle Kit SQL migrations (accepts folder path string or `SqliteMigrateSyncOptions`). */
   migrate(folderOrOptions: string | SqliteMigrateSyncOptions): SqliteMigrateResult;
+  /** Lightweight `SELECT 1` liveness probe returning latency in ms (mirrors `PgClient.healthCheck`). */
+  healthCheck(): { ok: true; latencyMs: number };
   /** Online consistent hot backup producing a portable single-file SQLite snapshot. */
   backupTo(destinationPath: string): Promise<number>;
   /** Executes `PRAGMA integrity_check;`. */
@@ -257,6 +259,14 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
       } finally {
         txDepth = 0;
       }
+    },
+    healthCheck() {
+      const started = performance.now();
+      raw.prepare("SELECT 1").get();
+      return {
+        ok: true as const,
+        latencyMs: Number((performance.now() - started).toFixed(2)),
+      };
     },
     async backupTo(destinationPath: string): Promise<number> {
       fs.mkdirSync(path.dirname(destinationPath), {
