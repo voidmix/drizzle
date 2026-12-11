@@ -1,0 +1,28 @@
+README.md
+  h_f0766e80fd3864 3-5,9-15,32-34,39-68,71,75,85-89,94-97
+src/index.ts
+  h_f0766e80fd3864 20-34
+src/pg.ts
+  h_f0766e80fd3864 1-11,15,17,21-22,87-365
+src/sql.ts
+  h_f0766e80fd3864 1-157
+src/sqlite.ts
+  h_f0766e80fd3864 4-13,16-18,22-23,173-454
+tests/pg.test.ts
+  h_f0766e80fd3864 3-24,33-35,52-55,71-72,87-88,116-275
+tests/sql.test.ts
+  h_f0766e80fd3864 1-69
+tests/sqlite.test.ts
+  h_f0766e80fd3864 6-28,35-36,43-45,67,117,119-241
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "223c13a2825455256b7a0de8c692777c6f0092b1",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
