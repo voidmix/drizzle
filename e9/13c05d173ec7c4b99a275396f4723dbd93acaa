@@ -1,0 +1,24 @@
+README.md
+  h_f0766e80fd3864 18,21,223,226,236-258
+src/pg/client.ts
+  h_f0766e80fd3864 8,13-35,65-69,81-156,181-182
+src/pg/index.ts
+  h_f0766e80fd3864 3,6-7
+src/sqlite/client.ts
+  h_f0766e80fd3864 20-44,64-65,92-93,104-134,207-230,289-301
+src/sqlite/index.ts
+  h_f0766e80fd3864 4,8-10
+tests/migrate.test.ts
+  h_f0766e80fd3864 1-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "e913c05d173ec7c4b99a275396f4723dbd93acaa",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
