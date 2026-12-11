@@ -1,0 +1,48 @@
+README.md
+  h_f0766e80fd3864 14
+src/core/errors.ts
+  h_f0766e80fd3864 178,191-200
+src/index.ts
+  h_f0766e80fd3864 53,67,69
+src/pg/functions.ts
+  h_f0766e80fd3864 44
+src/pg/queries.ts
+  h_f0766e80fd3864 64-83,89,96-102,104,262-264,270-271,275-303,310,317
+src/pg/query.ts
+  h_f0766e80fd3864 21
+src/pg/repository.ts
+  h_f0766e80fd3864 28,254,321-324,328
+src/sql/columns.ts
+  h_f0766e80fd3864 73-75
+src/sql/cursor.ts
+  h_f0766e80fd3864 46
+src/sql/index.ts
+  h_f0766e80fd3864 45
+src/sql/order.ts
+  h_f0766e80fd3864 1-86
+src/sql/utils.ts
+  h_f0766e80fd3864 17-18,20-54,60-69,75,78,90-92
+src/sqlite/client.ts
+  h_f0766e80fd3864 56-57,84-87,92-96
+src/sqlite/functions.ts
+  h_f0766e80fd3864 40
+src/sqlite/queries.ts
+  h_f0766e80fd3864 65-84,90,98-101,263-266,274,289
+src/sqlite/query.ts
+  h_f0766e80fd3864 16
+src/sqlite/repository.ts
+  h_f0766e80fd3864 28,251,255,319-322,326
+tests/security.test.ts
+  h_f0766e80fd3864 1-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "c4033861f1b9faa049c7403cdb17c4cee832c7ed",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
