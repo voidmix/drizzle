@@ -46,8 +46,8 @@ import {
   pgRowToJson,
   pgUpdateMany,
   pgUpsert,
-} from "../src/pg.js";
-import { createTestPg } from "../src/testing.js";
+} from "../src/pg/query.js";
+import { createTestPg } from "../src/testing/pg.js";
 
 const accounts = pgTable(
   "accounts",

@@ -8,7 +8,7 @@ export {
   VoidmixDbError,
   type DbErrorCode,
   type NormalizedDbError,
-} from "./errors.js";
+} from "./core/errors.js";
 export {
   buildCursorPage,
   buildOffsetPage,
@@ -18,8 +18,9 @@ export {
   type CursorPage,
   type LimitClampOptions,
   type OffsetPage,
-} from "./pagination.js";
-export { withDbRetry, type DbRetryOptions } from "./retry.js";
+} from "./core/pagination.js";
+export { withDbRetry, type DbRetryOptions } from "./core/retry.js";
+export { assertSingleRow, firstOrNull, nowIso } from "./core/rows.js";
 export {
   abs,
   buildKeysetCursor,
@@ -59,20 +60,4 @@ export {
   type SortDirection,
   type SqlCompilable,
   type TableColumnsMap,
-} from "./sql.js";
-
-export function firstOrNull<T>(rows: readonly T[]): T | null {
-  return rows[0] ?? null;
-}
-
-export function assertSingleRow<T>(rows: readonly T[], message = "Expected exactly one row"): T {
-  const first = rows[0];
-  if (first === undefined) {
-    throw new Error(message);
-  }
-  return first;
-}
-
-export function nowIso(nowMs: () => number = () => Date.now()): string {
-  return new Date(nowMs()).toISOString();
-}
+} from "./sql/index.js";

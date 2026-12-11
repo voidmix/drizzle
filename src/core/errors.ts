@@ -113,7 +113,6 @@ function unwrapDriverError(error: unknown): RawDriverErrorLike {
       typeof obj.errcode === "number" ||
       typeof obj.errstr === "string"
     ) {
-      // Drizzle wraps driver errors in DrizzleQueryError whose own .cause holds the PG/SQLite error.
       if (obj.cause && typeof obj.cause === "object") {
         const inner = obj.cause as RawDriverErrorLike;
         if (
@@ -176,7 +175,6 @@ export function normalizeDbError(error: unknown): NormalizedDbError {
         : undefined;
   const detail = typeof raw.detail === "string" ? raw.detail : undefined;
 
-  // 1. PostgreSQL SQLSTATE classification
   if (rawCode && rawCode in PG_CODE_MAP) {
     const mapped = PG_CODE_MAP[rawCode]!;
     return {
@@ -201,7 +199,6 @@ export function normalizeDbError(error: unknown): NormalizedDbError {
     };
   }
 
-  // 2. Node 24 built-in node:sqlite classification
   const errstr = typeof raw.errstr === "string" ? raw.errstr : "";
   const combinedSqlite = `${rawCode ?? ""} ${errstr} ${message}`;
   if (

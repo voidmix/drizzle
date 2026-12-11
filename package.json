@@ -1,7 +1,7 @@
 {
   "name": "@voidmix/drizzle",
   "version": "0.1.0",
-  "description": "Type-safe Drizzle ORM v1 & Drizzle Kit DX toolkit for PostgreSQL (postgres.js), Node 24 built-in SQLite (node:sqlite), unified error normalization, pagination, migrations, and zero-Docker PGlite/SQLite test fixtures.",
+  "description": "Type-safe Drizzle ORM v1 & Drizzle Kit DX toolkit for PostgreSQL and built-in SQLite (node:sqlite) — unified errors, SQL expressions, keyset pagination, chunked batch/upsert/update/delete, extensible tx-aware repositories, and zero-Docker PGlite/SQLite test fixtures.",
   "keywords": [
     "drizzle",
     "drizzle-kit",
@@ -38,21 +38,49 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./sql": {
+      "types": "./dist/sql/index.d.ts",
+      "import": "./dist/sql/index.js"
+    },
     "./pg": {
-      "types": "./dist/pg.d.ts",
-      "import": "./dist/pg.js"
+      "types": "./dist/pg/index.d.ts",
+      "import": "./dist/pg/index.js"
+    },
+    "./pg/query": {
+      "types": "./dist/pg/query.d.ts",
+      "import": "./dist/pg/query.js"
+    },
+    "./pg/client": {
+      "types": "./dist/pg/client.d.ts",
+      "import": "./dist/pg/client.js"
     },
     "./sqlite": {
-      "types": "./dist/sqlite.d.ts",
-      "import": "./dist/sqlite.js"
+      "types": "./dist/sqlite/index.d.ts",
+      "import": "./dist/sqlite/index.js"
+    },
+    "./sqlite/query": {
+      "types": "./dist/sqlite/query.d.ts",
+      "import": "./dist/sqlite/query.js"
+    },
+    "./sqlite/client": {
+      "types": "./dist/sqlite/client.d.ts",
+      "import": "./dist/sqlite/client.js"
     },
     "./kit": {
-      "types": "./dist/kit.d.ts",
-      "import": "./dist/kit.js"
+      "types": "./dist/kit/index.d.ts",
+      "import": "./dist/kit/index.js"
     },
     "./testing": {
-      "types": "./dist/testing.d.ts",
-      "import": "./dist/testing.js"
+      "types": "./dist/testing/index.d.ts",
+      "import": "./dist/testing/index.js"
+    },
+    "./testing/pg": {
+      "types": "./dist/testing/pg.d.ts",
+      "import": "./dist/testing/pg.js"
+    },
+    "./testing/sqlite": {
+      "types": "./dist/testing/sqlite.d.ts",
+      "import": "./dist/testing/sqlite.js"
     }
   },
   "publishConfig": {

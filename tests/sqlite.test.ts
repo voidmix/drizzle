@@ -42,8 +42,8 @@ import {
   sqliteJsonObject,
   sqliteUpdateMany,
   sqliteUpsert,
-} from "../src/sqlite.js";
-import { createTestSqlite } from "../src/testing.js";
+} from "../src/sqlite/index.js";
+import { createTestSqlite } from "../src/testing/sqlite.js";
 
 const notes = sqliteTable("notes", {
   id: text("id").primaryKey(),

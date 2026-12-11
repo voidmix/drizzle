@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createDrizzleConfig } from "../src/kit.js";
+import { createDrizzleConfig } from "../src/kit/index.js";
 
 test("@voidmix/drizzle/kit creates PostgreSQL and SQLite Drizzle Kit configs", () => {
   const pgCfg = createDrizzleConfig({

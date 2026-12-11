@@ -1,0 +1,161 @@
+import fs from "node:fs";
+import path from "node:path";
+import { backup, DatabaseSync } from "node:sqlite";
+import { drizzle, type NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
+import { migrate } from "drizzle-orm/node-sqlite/migrator";
+import type { SqliteTransactionClient } from "./types.js";
+
+export interface CreateSqliteClientOptions {
+  /** Path to SQLite database file, or `:memory:` for ephemeral in-memory databases. */
+  path: string;
+  /** Enable WAL journal mode for file-backed DBs (default: true). */
+  wal?: boolean;
+  /** Enforce foreign key constraints (default: true). */
+  foreignKeys?: boolean;
+  /** Busy timeout in milliseconds (default: 5000). */
+  busyTimeoutMs?: number;
+  /** Synchronous pragma level (default: "NORMAL" when WAL is enabled). */
+  synchronous?: "OFF" | "NORMAL" | "FULL" | "EXTRA";
+  /** POSIX mode for auto-created parent directories (default: 0o700). */
+  dirMode?: number;
+  /** Open read-only (default: false). */
+  readOnly?: boolean;
+}
+
+export interface SqliteIntegrityResult {
+  ok: boolean;
+  result: string;
+}
+
+export interface SqliteClient extends SqliteTransactionClient {
+  /** Strongly-typed Drizzle v1 `node-sqlite` database instance. */
+  readonly db: NodeSQLiteDatabase;
+  /** Direct escape hatch to Node 24 / Bun built-in `DatabaseSync` (for FTS5, PRAGMAs, custom SQL). */
+  readonly raw: DatabaseSync;
+  readonly path: string;
+  /** Runs synchronous Drizzle Kit SQL migrations from the given folder. */
+  migrate(migrationsFolder: string): void;
+  /** Online consistent hot backup producing a portable single-file SQLite snapshot. */
+  backupTo(destinationPath: string): Promise<number>;
+  /** Executes `PRAGMA integrity_check;`. */
+  verifyIntegrity(): SqliteIntegrityResult;
+  /** Closes the underlying `DatabaseSync` handle. */
+  close(): void;
+}
+
+export function createSqliteClient(options: CreateSqliteClientOptions): SqliteClient {
+  const isMemory = options.path === ":memory:";
+  const readOnly = options.readOnly ?? false;
+
+  if (!isMemory && !readOnly) {
+    fs.mkdirSync(path.dirname(options.path), {
+      recursive: true,
+      mode: options.dirMode ?? 0o700,
+    });
+  }
+
+  const raw = readOnly
+    ? new DatabaseSync(options.path, { readOnly: true })
+    : new DatabaseSync(options.path);
+
+  if (!readOnly) {
+    const useWal = !isMemory && (options.wal ?? true);
+    if (useWal) {
+      raw.exec("PRAGMA journal_mode = WAL;");
+    }
+    if (options.foreignKeys ?? true) {
+      raw.exec("PRAGMA foreign_keys = ON;");
+    }
+    const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
+    if (busyTimeoutMs > 0) {
+      raw.exec(`PRAGMA busy_timeout = ${Math.floor(busyTimeoutMs)};`);
+    }
+    const syncMode = options.synchronous ?? (useWal ? "NORMAL" : undefined);
+    if (syncMode) {
+      raw.exec(`PRAGMA synchronous = ${syncMode};`);
+    }
+  }
+
+  const db = drizzle({ client: raw });
+  let txDepth = 0;
+
+  return {
+    db,
+    raw,
+    path: options.path,
+    migrate(migrationsFolder: string) {
+      migrate(db, { migrationsFolder });
+    },
+    transaction<T>(fn: () => T): T {
+      if (txDepth > 0) {
+        const savepoint = `sp_${txDepth}`;
+        txDepth += 1;
+        raw.exec(`SAVEPOINT ${savepoint}`);
+        try {
+          const result = fn();
+          raw.exec(`RELEASE SAVEPOINT ${savepoint}`);
+          return result;
+        } catch (error) {
+          raw.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+          raw.exec(`RELEASE SAVEPOINT ${savepoint}`);
+          throw error;
+        } finally {
+          txDepth -= 1;
+        }
+      }
+
+      txDepth = 1;
+      raw.exec("BEGIN IMMEDIATE");
+      try {
+        const result = fn();
+        raw.exec("COMMIT");
+        return result;
+      } catch (error) {
+        raw.exec("ROLLBACK");
+        throw error;
+      } finally {
+        txDepth = 0;
+      }
+    },
+    async backupTo(destinationPath: string): Promise<number> {
+      fs.mkdirSync(path.dirname(destinationPath), {
+        recursive: true,
+        mode: options.dirMode ?? 0o700,
+      });
+      const pages = await backup(raw, destinationPath);
+      const dest = new DatabaseSync(destinationPath);
+      try {
+        dest.exec("PRAGMA journal_mode = DELETE;");
+      } finally {
+        dest.close();
+      }
+      return pages;
+    },
+    verifyIntegrity(): SqliteIntegrityResult {
+      const row = raw.prepare("PRAGMA integrity_check;").get() as
+        | { integrity_check: string }
+        | undefined;
+      const result = row?.integrity_check ?? "unknown";
+      return { ok: result === "ok", result };
+    },
+    close() {
+      raw.close();
+    },
+  };
+}
+
+/**
+ * Safely quotes user search terms for SQLite FTS5 `MATCH` queries so punctuation
+ * (hyphens, colons, quotes, operators) never triggers FTS5 syntax errors.
+ */
+export function formatFtsMatchQuery(input: string, options?: { prefix?: boolean }): string {
+  const terms = input
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0)
+    .map((term) => {
+      const escaped = `"${term.replaceAll('"', '""')}"`;
+      return options?.prefix ? `${escaped}*` : escaped;
+    });
+  return terms.join(" ");
+}
