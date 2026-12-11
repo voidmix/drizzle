@@ -1,18 +1,24 @@
 import type { PGlite } from "@electric-sql/pglite";
+import type { AnyRelations, EmptyRelations } from "drizzle-orm";
+import type { DrizzlePgConfig } from "drizzle-orm/pg-core";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
 import type { PgDatabaseHandle } from "../pg/types.js";
 
-export interface TestPgOptions {
+export interface TestPgOptions<TRelations extends AnyRelations = EmptyRelations> {
   /** Optional raw SQL DDL executed immediately on startup. */
   ddl?: string;
   /** Optional Drizzle Kit migrations folder applied via `drizzle-orm/pglite/migrator`. */
   migrationsFolder?: string;
+  /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
+  relations?: TRelations;
+  /** Optional Drizzle query logger. */
+  logger?: DrizzlePgConfig<TRelations>["logger"];
 }
 
-export interface TestPgHandle {
+export interface TestPgHandle<TRelations extends AnyRelations = EmptyRelations> {
   /** Driver-agnostic `PgDatabaseHandle` directly accepted by `@voidmix/drizzle/pg/query` and repositories. */
-  readonly db: PgDatabaseHandle;
-  readonly pgliteDb: PgliteDatabase;
+  readonly db: PgDatabaseHandle<TRelations>;
+  readonly pgliteDb: PgliteDatabase<TRelations>;
   readonly pglite: PGlite;
   exec(sqlText: string): Promise<void>;
   close(): Promise<void>;
@@ -22,14 +28,20 @@ export interface TestPgHandle {
  * Spins up a real in-process PostgreSQL engine via `@electric-sql/pglite` (zero Docker required).
  * Lazily imports `@electric-sql/pglite` so SQLite-only consumers never need to install it.
  */
-export async function createTestPg(options: TestPgOptions = {}): Promise<TestPgHandle> {
+export async function createTestPg<TRelations extends AnyRelations = EmptyRelations>(
+  options: TestPgOptions<TRelations> = {},
+): Promise<TestPgHandle<TRelations>> {
   const [{ PGlite: PGliteCtor }, { drizzle: drizzlePglite }] = await Promise.all([
     import("@electric-sql/pglite"),
     import("drizzle-orm/pglite"),
   ]);
 
   const pglite = new PGliteCtor();
-  const pgliteDb = drizzlePglite({ client: pglite });
+  const pgliteDb = drizzlePglite({
+    client: pglite,
+    ...(options.relations !== undefined ? { relations: options.relations } : {}),
+    ...(options.logger !== undefined ? { logger: options.logger } : {}),
+  }) as PgliteDatabase<TRelations>;
 
   if (options.ddl) {
     await pglite.exec(options.ddl);
@@ -40,7 +52,7 @@ export async function createTestPg(options: TestPgOptions = {}): Promise<TestPgH
   }
 
   return {
-    db: pgliteDb as unknown as PgDatabaseHandle,
+    db: pgliteDb as unknown as PgDatabaseHandle<TRelations>,
     pgliteDb,
     pglite,
     async exec(sqlText: string) {

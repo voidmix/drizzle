@@ -123,3 +123,48 @@ export function literal<T>(value: T): SQL<T> {
 export function nest<T = unknown>(subquery: SQLWrapper): SQL<T> {
   return sql<T>`(${subquery})`;
 }
+
+/**
+ * Escapes `%`, `_`, and the escape character itself for safe literal `LIKE` / `ILIKE` matching.
+ */
+export function escapeLikePattern(input: string, escapeChar = "\\"): string {
+  return input
+    .replaceAll(escapeChar, `${escapeChar}${escapeChar}`)
+    .replaceAll("%", `${escapeChar}%`)
+    .replaceAll("_", `${escapeChar}_`);
+}
+
+/**
+ * Safe case-sensitive substring filter (`column LIKE '%escaped%' ESCAPE '\'`).
+ */
+export function contains(column: SQLWrapper, value: string): SQL {
+  return sql`${column} LIKE ${`%${escapeLikePattern(value)}%`} ESCAPE '\\'`;
+}
+
+/**
+ * Safe case-sensitive prefix filter (`column LIKE 'escaped%' ESCAPE '\'`).
+ */
+export function startsWith(column: SQLWrapper, value: string): SQL {
+  return sql`${column} LIKE ${`${escapeLikePattern(value)}%`} ESCAPE '\\'`;
+}
+
+/**
+ * Safe case-sensitive suffix filter (`column LIKE '%escaped' ESCAPE '\'`).
+ */
+export function endsWith(column: SQLWrapper, value: string): SQL {
+  return sql`${column} LIKE ${`%${escapeLikePattern(value)}`} ESCAPE '\\'`;
+}
+
+/**
+ * Atomic SQL increment expression (`column + by`), useful inside `.update().set({ views: increment(t.views) })`.
+ */
+export function increment(column: SQLWrapper, by = 1): SQL<number> {
+  return sql<number>`${column} + ${by}`;
+}
+
+/**
+ * Atomic SQL decrement expression (`column - by`), useful inside `.update().set({ stock: decrement(t.stock) })`.
+ */
+export function decrement(column: SQLWrapper, by = 1): SQL<number> {
+  return sql<number>`${column} - ${by}`;
+}

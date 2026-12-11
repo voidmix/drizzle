@@ -1,6 +1,9 @@
 export {
   pgCast,
   pgConcat,
+  pgIContains,
+  pgIEndsWith,
+  pgIStartsWith,
   pgJsonAgg,
   pgJsonbAgg,
   pgJsonObject,

@@ -3,12 +3,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { asc, eq, gt, sql } from "drizzle-orm";
+import { asc, defineRelations, eq, gt, sql } from "drizzle-orm";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import {
   abs,
   caseWhen,
   coalesce,
+  contains,
+  decrement,
+  endsWith,
+  increment,
   isDbErrorCode,
   isNotFoundError,
   length,
@@ -16,6 +20,7 @@ import {
   nullif,
   omitColumns,
   round,
+  startsWith,
   substring,
   toSql,
   trim,
@@ -51,6 +56,7 @@ const notes = sqliteTable("notes", {
   body: text("body").notNull(),
   author: text("author"),
   views: integer("views").notNull().default(0),
+  createdAt: text("created_at").notNull().default("2026-01-01T00:00:00.000Z"),
   updatedAt: text("updated_at").notNull().default("2026-01-01T00:00:00.000Z"),
   deletedAt: text("deleted_at"),
 });
@@ -62,6 +68,7 @@ CREATE TABLE notes (
   body TEXT NOT NULL,
   author TEXT,
   views INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
   updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
   deleted_at TEXT
 );
@@ -284,23 +291,68 @@ test("@voidmix/drizzle/sqlite batch, upsert, cursorPaginate, updateMany, deleteB
   }
 });
 
-test("@voidmix/drizzle/sqlite repository: inTransaction, extend, orThrow, updatedAt, softDelete, cursorPaginate", () => {
-  const client = createTestSqlite({ ddl: DDL });
+test("@voidmix/drizzle/sqlite repository: inTransaction, chained extend, createdAt, updatedAt, softDelete, search & relations", () => {
+  const relations = defineRelations({ notes });
+  const client = createTestSqlite({ ddl: DDL, relations });
   try {
     let clockIso = "2026-07-01T10:00:00.000Z";
     const repo = createSqliteRepository(client, notes, {
       idColumn: notes.id,
+      createdAtColumn: notes.createdAt,
       updatedAtColumn: notes.updatedAt,
       deletedAtColumn: notes.deletedAt,
       now: () => clockIso,
-    }).extend((base) => ({
-      findBySlug(slug: string) {
-        return base.findOne(eq(notes.slug, slug));
-      },
-    }));
+    })
+      .extend((base) => ({
+        findBySlug(slug: string) {
+          return base.findOne(eq(notes.slug, slug));
+        },
+      }))
+      .extend((base) => ({
+        requireBySlug(slug: string) {
+          const found = base.findBySlug(slug);
+          if (!found) throw new Error("missing");
+          return found;
+        },
+      }));
 
-    repo.insert({ id: "s1", slug: "one", body: "Hello", author: "zack", views: 10 });
-    assert.equal(repo.findBySlug("one")?.id, "s1");
+    const inserted = repo.insert({
+      id: "s1",
+      slug: "50%_one",
+      body: "Hello_World",
+      author: "zack",
+      views: 10,
+    });
+    assert.equal(inserted.createdAt, "2026-07-01T10:00:00.000Z");
+    assert.equal(repo.requireBySlug("50%_one").id, "s1");
+
+    // Upsert preserves original createdAt while advancing updatedAt
+    clockIso = "2026-07-01T10:02:00.000Z";
+    const upserted = repo.upsert([
+      { id: "s1", slug: "50%_one", body: "Hello_World_v2", author: "zack", views: 10 },
+    ]);
+    assert.equal(upserted[0]?.createdAt, "2026-07-01T10:00:00.000Z");
+    assert.equal(upserted[0]?.updatedAt, "2026-07-01T10:02:00.000Z");
+
+    // Safe LIKE search & atomic increment/decrement
+    client.db
+      .update(notes)
+      .set({ views: increment(notes.views, 4) })
+      .where(eq(notes.id, "s1"))
+      .run();
+    client.db
+      .update(notes)
+      .set({ views: decrement(notes.views, 1) })
+      .where(eq(notes.id, "s1"))
+      .run();
+    assert.equal(repo.findById("s1")?.views, 13);
+    assert.equal(repo.findMany({ where: contains(notes.slug, "50%_") }).length, 1);
+    assert.equal(repo.findMany({ where: startsWith(notes.body, "Hello_") }).length, 1);
+    assert.equal(repo.findMany({ where: endsWith(notes.body, "_v2") }).length, 1);
+
+    // Drizzle v1 relational query via relations passthrough
+    const relRow = client.db.query.notes.findFirst({ where: { id: "s1" } }).sync();
+    assert.equal(relRow?.id, "s1");
 
     // Automatic updatedAt stamping
     clockIso = "2026-07-01T10:05:00.000Z";

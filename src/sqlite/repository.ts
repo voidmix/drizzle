@@ -46,11 +46,13 @@ export interface SqliteRepositoryOptions<
 > {
   idColumn: TIdColumn;
   idKey?: keyof TTable["_"]["columns"];
-  /** Optional `updated_at` column automatically stamped on update & upsert when omitted. */
+  /** Optional `created_at` column stamped on insert when omitted and auto-excluded from upsert updates. */
+  createdAtColumn?: SQLiteColumn;
+  /** Optional `updated_at` column automatically stamped on insert, update & upsert when omitted. */
   updatedAtColumn?: SQLiteColumn;
   /** Optional `deleted_at` column enabling opt-in soft deletes and automatic `IS NULL` filtering. */
   deletedAtColumn?: SQLiteColumn;
-  /** Clock provider for `updatedAtColumn` / `deletedAtColumn` (default: `() => new Date().toISOString()`). */
+  /** Clock provider for `createdAtColumn` / `updatedAtColumn` / `deletedAtColumn` (default: `() => new Date().toISOString()`). */
   now?: () => Date | string | number;
 }
 
@@ -60,10 +62,8 @@ export interface SqliteRepository<TTable extends SQLiteTable, TId = string> {
   readonly table: TTable;
   /** Runs `fn` inside a synchronous SQLite transaction (supports nested savepoints). */
   inTransaction<T>(fn: (repo: this) => T): T;
-  /** Extends the repository with custom domain methods. */
-  extend<TExtra extends Record<string, unknown>>(
-    factory: (base: SqliteRepository<TTable, TId>) => TExtra,
-  ): SqliteRepository<TTable, TId> & TExtra;
+  /** Extends the repository with custom domain methods (supports chaining). */
+  extend<TExtra extends Record<string, unknown>>(factory: (base: this) => TExtra): this & TExtra;
   findById(id: TId, options?: SqliteReadOptions): InferSelectModel<TTable> | null;
   findByIdOrThrow(
     id: TId,
@@ -144,6 +144,9 @@ export function createSqliteRepository<
   type TInsert = InferInsertModel<TTable>;
 
   const idKey = options.idKey ?? resolveTableColumnKey(table, options.idColumn);
+  const createdAtKey = options.createdAtColumn
+    ? resolveTableColumnKey(table, options.createdAtColumn)
+    : undefined;
   const updatedAtKey = options.updatedAtColumn
     ? resolveTableColumnKey(table, options.updatedAtColumn)
     : undefined;
@@ -152,12 +155,29 @@ export function createSqliteRepository<
     : undefined;
   const getNow = options.now ?? (() => new Date().toISOString());
 
+  const defaultUpsertExclude: (keyof TTable["_"]["columns"])[] = createdAtKey
+    ? [idKey, createdAtKey]
+    : [idKey];
+
   const applySoftDeleteFilter = (
     where: SQL | undefined,
     includeDeleted?: boolean,
   ): SQL | undefined => {
     if (!options.deletedAtColumn || includeDeleted) return where;
     return whereAll(where, isNull(options.deletedAtColumn));
+  };
+
+  const stampInsertTimestamps = (row: Record<string, unknown>): Record<string, unknown> => {
+    let next = row;
+    let nowVal: Date | string | number | undefined;
+    if (createdAtKey && !((createdAtKey as string) in next)) {
+      nowVal = getNow();
+      next = { ...next, [createdAtKey]: nowVal };
+    }
+    if (updatedAtKey && !((updatedAtKey as string) in next)) {
+      next = { ...next, [updatedAtKey]: nowVal ?? getNow() };
+    }
+    return next;
   };
 
   const stampUpdatedAt = (patch: Record<string, unknown>): Record<string, unknown> => {
@@ -168,7 +188,7 @@ export function createSqliteRepository<
   };
 
   function buildRepo<TExtra extends Record<string, unknown>>(
-    extensions: ReadonlyArray<(base: SqliteRepository<TTable, TId>) => Record<string, unknown>>,
+    extensions: ReadonlyArray<(base: never) => Record<string, unknown>>,
   ): SqliteRepository<TTable, TId> & TExtra {
     const base: SqliteRepository<TTable, TId> = {
       client,
@@ -177,10 +197,11 @@ export function createSqliteRepository<
       inTransaction<T>(fn: (repo: typeof this) => T): T {
         return client.transaction(() => fn(this));
       },
-      extend<TNext extends Record<string, unknown>>(
-        factory: (current: SqliteRepository<TTable, TId>) => TNext,
-      ) {
-        return buildRepo<TExtra & TNext>([...extensions, factory]);
+      extend<TNext extends Record<string, unknown>>(factory: (current: typeof this) => TNext) {
+        return buildRepo<TExtra & TNext>([
+          ...extensions,
+          factory as (base: never) => Record<string, unknown>,
+        ]) as unknown as typeof this & TNext;
       },
       findById(id: TId, readOpts?: SqliteReadOptions): TSelect | null {
         const condition = applySoftDeleteFilter(eq(options.idColumn, id), readOpts?.includeDeleted);
@@ -267,23 +288,29 @@ export function createSqliteRepository<
         return sqliteExistsRow(client.db, table, condition);
       },
       insert(row: TInsert): TSelect {
+        const stamped = stampInsertTimestamps(row as Record<string, unknown>);
         const rows = client.db
           .insert(table)
-          .values(row as never)
+          .values(stamped as never)
           .returning()
           .all() as unknown as TSelect[];
         return rows[0]!;
       },
       batchInsert(rows, batchOpts) {
-        return sqliteBatchInsert(client, table, rows, batchOpts);
+        const stampedRows =
+          createdAtKey || updatedAtKey
+            ? rows.map((row) => stampInsertTimestamps(row as Record<string, unknown>) as TInsert)
+            : rows;
+        return sqliteBatchInsert(client, table, stampedRows, batchOpts);
       },
       upsert(rows, upsertOpts = {}) {
-        const stampedRows = updatedAtKey
-          ? rows.map((row) => stampUpdatedAt(row as Record<string, unknown>) as TInsert)
-          : rows;
+        const stampedRows =
+          createdAtKey || updatedAtKey
+            ? rows.map((row) => stampInsertTimestamps(row as Record<string, unknown>) as TInsert)
+            : rows;
         return sqliteUpsert(client, table, stampedRows, {
           target: upsertOpts.target ?? options.idColumn,
-          excludeFromUpdate: upsertOpts.excludeFromUpdate ?? [idKey],
+          excludeFromUpdate: upsertOpts.excludeFromUpdate ?? defaultUpsertExclude,
           ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
         });
       },
@@ -378,7 +405,7 @@ export function createSqliteRepository<
 
     let combined = base as SqliteRepository<TTable, TId> & Record<string, unknown>;
     for (const ext of extensions) {
-      const extra = ext(combined);
+      const extra = ext(combined as never);
       combined = Object.assign(combined, extra);
     }
     return combined as SqliteRepository<TTable, TId> & TExtra;

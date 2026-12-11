@@ -46,11 +46,13 @@ export interface PgRepositoryOptions<
 > {
   idColumn: TIdColumn;
   idKey?: keyof TTable["_"]["columns"];
-  /** Optional `updated_at` column automatically stamped on update & upsert when omitted. */
+  /** Optional `created_at` column stamped on insert when omitted and auto-excluded from upsert updates. */
+  createdAtColumn?: PgColumn;
+  /** Optional `updated_at` column automatically stamped on insert, update & upsert when omitted. */
   updatedAtColumn?: PgColumn;
   /** Optional `deleted_at` column enabling opt-in soft deletes and automatic `IS NULL` filtering. */
   deletedAtColumn?: PgColumn;
-  /** Clock provider for `updatedAtColumn` / `deletedAtColumn` (default: `() => new Date()`). */
+  /** Clock provider for `createdAtColumn` / `updatedAtColumn` / `deletedAtColumn` (default: `() => new Date()`). */
   now?: () => Date | string | number;
 }
 
@@ -59,10 +61,8 @@ export interface PgRepository<TTable extends PgTable, TId = string> {
   readonly table: TTable;
   /** Returns a repository handle bound to the given Drizzle transaction. */
   withTx(tx: PgExecutor): this;
-  /** Extends the repository with custom domain methods that automatically preserve `withTx()`. */
-  extend<TExtra extends Record<string, unknown>>(
-    factory: (base: PgRepository<TTable, TId>) => TExtra,
-  ): PgRepository<TTable, TId> & TExtra;
+  /** Extends the repository with custom domain methods that preserve chaining & `withTx()`. */
+  extend<TExtra extends Record<string, unknown>>(factory: (base: this) => TExtra): this & TExtra;
   findById(id: TId, options?: PgReadOptions): Promise<InferSelectModel<TTable> | null>;
   findByIdOrThrow(
     id: TId,
@@ -143,6 +143,9 @@ export function createPgRepository<
   type TInsert = InferInsertModel<TTable>;
 
   const idKey = options.idKey ?? resolveTableColumnKey(table, options.idColumn);
+  const createdAtKey = options.createdAtColumn
+    ? resolveTableColumnKey(table, options.createdAtColumn)
+    : undefined;
   const updatedAtKey = options.updatedAtColumn
     ? resolveTableColumnKey(table, options.updatedAtColumn)
     : undefined;
@@ -151,12 +154,29 @@ export function createPgRepository<
     : undefined;
   const getNow = options.now ?? (() => new Date());
 
+  const defaultUpsertExclude: (keyof TTable["_"]["columns"])[] = createdAtKey
+    ? [idKey, createdAtKey]
+    : [idKey];
+
   const applySoftDeleteFilter = (
     where: SQL | undefined,
     includeDeleted?: boolean,
   ): SQL | undefined => {
     if (!options.deletedAtColumn || includeDeleted) return where;
     return whereAll(where, isNull(options.deletedAtColumn));
+  };
+
+  const stampInsertTimestamps = (row: Record<string, unknown>): Record<string, unknown> => {
+    let next = row;
+    let nowVal: Date | string | number | undefined;
+    if (createdAtKey && !((createdAtKey as string) in next)) {
+      nowVal = getNow();
+      next = { ...next, [createdAtKey]: nowVal };
+    }
+    if (updatedAtKey && !((updatedAtKey as string) in next)) {
+      next = { ...next, [updatedAtKey]: nowVal ?? getNow() };
+    }
+    return next;
   };
 
   const stampUpdatedAt = (patch: Record<string, unknown>): Record<string, unknown> => {
@@ -168,7 +188,7 @@ export function createPgRepository<
 
   function buildRepo<TExtra extends Record<string, unknown>>(
     executor: PgExecutor,
-    extensions: ReadonlyArray<(base: PgRepository<TTable, TId>) => Record<string, unknown>>,
+    extensions: ReadonlyArray<(base: never) => Record<string, unknown>>,
   ): PgRepository<TTable, TId> & TExtra {
     const base: PgRepository<TTable, TId> = {
       db: executor,
@@ -176,10 +196,11 @@ export function createPgRepository<
       withTx(tx: PgExecutor) {
         return buildRepo<TExtra>(tx, extensions) as unknown as typeof this;
       },
-      extend<TNext extends Record<string, unknown>>(
-        factory: (current: PgRepository<TTable, TId>) => TNext,
-      ) {
-        return buildRepo<TExtra & TNext>(executor, [...extensions, factory]);
+      extend<TNext extends Record<string, unknown>>(factory: (current: typeof this) => TNext) {
+        return buildRepo<TExtra & TNext>(executor, [
+          ...extensions,
+          factory as (base: never) => Record<string, unknown>,
+        ]) as unknown as typeof this & TNext;
       },
       async findById(id: TId, readOpts?: PgReadOptions): Promise<TSelect | null> {
         const condition = applySoftDeleteFilter(eq(options.idColumn, id), readOpts?.includeDeleted);
@@ -267,22 +288,28 @@ export function createPgRepository<
         return pgExistsRow(executor, table, condition);
       },
       async insert(row: TInsert): Promise<TSelect> {
+        const stamped = stampInsertTimestamps(row as Record<string, unknown>);
         const rows = (await executor
           .insert(table)
-          .values(row as never)
+          .values(stamped as never)
           .returning()) as unknown as TSelect[];
         return rows[0]!;
       },
       batchInsert(rows, batchOpts) {
-        return pgBatchInsert(executor, table, rows, batchOpts);
+        const stampedRows =
+          createdAtKey || updatedAtKey
+            ? rows.map((row) => stampInsertTimestamps(row as Record<string, unknown>) as TInsert)
+            : rows;
+        return pgBatchInsert(executor, table, stampedRows, batchOpts);
       },
       upsert(rows, upsertOpts = {}) {
-        const stampedRows = updatedAtKey
-          ? rows.map((row) => stampUpdatedAt(row as Record<string, unknown>) as TInsert)
-          : rows;
+        const stampedRows =
+          createdAtKey || updatedAtKey
+            ? rows.map((row) => stampInsertTimestamps(row as Record<string, unknown>) as TInsert)
+            : rows;
         return pgUpsert(executor, table, stampedRows, {
           target: upsertOpts.target ?? options.idColumn,
-          excludeFromUpdate: upsertOpts.excludeFromUpdate ?? [idKey],
+          excludeFromUpdate: upsertOpts.excludeFromUpdate ?? defaultUpsertExclude,
           ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
         });
       },
@@ -377,7 +404,7 @@ export function createPgRepository<
 
     let combined = base as PgRepository<TTable, TId> & Record<string, unknown>;
     for (const ext of extensions) {
-      const extra = ext(combined);
+      const extra = ext(combined as never);
       combined = Object.assign(combined, extra);
     }
     return combined as PgRepository<TTable, TId> & TExtra;

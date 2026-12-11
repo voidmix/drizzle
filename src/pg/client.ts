@@ -1,14 +1,14 @@
-import { sql } from "drizzle-orm";
+import { sql, type AnyRelations, type EmptyRelations } from "drizzle-orm";
+import type { DrizzlePgConfig } from "drizzle-orm/pg-core";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Options, type PostgresType, type Sql } from "postgres";
 import { withDbRetry, type DbRetryOptions } from "../core/retry.js";
 
-export type PostgresJsTransactionHandle = Parameters<
-  Parameters<PostgresJsDatabase["transaction"]>[0]
->[0];
+export type PostgresJsTransactionHandle<TRelations extends AnyRelations = EmptyRelations> =
+  Parameters<Parameters<PostgresJsDatabase<TRelations>["transaction"]>[0]>[0];
 
-export interface CreatePgClientOptions {
+export interface CreatePgClientOptions<TRelations extends AnyRelations = EmptyRelations> {
   /** Connection string (e.g. `process.env.DATABASE_URL`). */
   url: string;
   /** Max pooled connections (default: 10). */
@@ -21,10 +21,16 @@ export interface CreatePgClientOptions {
   prepare?: boolean;
   /** Additional raw postgres.js options. */
   postgresOptions?: Options<Record<string, PostgresType>>;
+  /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
+  relations?: TRelations;
+  /** Optional Drizzle query logger. */
+  logger?: DrizzlePgConfig<TRelations>["logger"];
+  /** Additional Drizzle PostgreSQL config overrides (`jit`, `paramsInErrors`, `codecs`). */
+  drizzleConfig?: Omit<DrizzlePgConfig<TRelations>, "relations" | "logger">;
 }
 
-export interface PgClient {
-  readonly db: PostgresJsDatabase;
+export interface PgClient<TRelations extends AnyRelations = EmptyRelations> {
+  readonly db: PostgresJsDatabase<TRelations>;
   readonly sql: Sql;
   /** Executes controlled SQL migrations from a Drizzle Kit migrations folder. */
   migrate(migrationsFolder: string): Promise<void>;
@@ -32,14 +38,16 @@ export interface PgClient {
   healthCheck(): Promise<{ ok: true; latencyMs: number }>;
   /** Executes a transaction with optional automatic retry on 40001/40P01 conflicts. */
   transaction<T>(
-    fn: (tx: PostgresJsTransactionHandle) => Promise<T>,
+    fn: (tx: PostgresJsTransactionHandle<TRelations>) => Promise<T>,
     retryOptions?: DbRetryOptions,
   ): Promise<T>;
   /** Gracefully closes the underlying postgres.js pool. */
   close(timeoutSeconds?: number): Promise<void>;
 }
 
-export function createPgClient(options: CreatePgClientOptions): PgClient {
+export function createPgClient<TRelations extends AnyRelations = EmptyRelations>(
+  options: CreatePgClientOptions<TRelations>,
+): PgClient<TRelations> {
   const client = postgres(options.url, {
     max: options.maxConnections ?? 10,
     idle_timeout: options.idleTimeoutSeconds ?? 20,
@@ -48,7 +56,12 @@ export function createPgClient(options: CreatePgClientOptions): PgClient {
     ...options.postgresOptions,
   });
 
-  const db = drizzle({ client });
+  const db = drizzle({
+    client,
+    ...options.drizzleConfig,
+    ...(options.relations !== undefined ? { relations: options.relations } : {}),
+    ...(options.logger !== undefined ? { logger: options.logger } : {}),
+  }) as PostgresJsDatabase<TRelations>;
 
   return {
     db,

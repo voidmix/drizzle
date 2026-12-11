@@ -12,11 +12,16 @@ import {
   computeSafeBatchSize,
   concatWithSeparator,
   conflictUpdateColumns,
+  contains,
   currentDate,
   currentTime,
   currentTimestamp,
+  decrement,
+  endsWith,
+  escapeLikePattern,
   extractKeysetCursor,
   floor,
+  increment,
   length,
   literal,
   lower,
@@ -29,6 +34,7 @@ import {
   resolveTableColumnKey,
   round,
   sqrt,
+  startsWith,
   substring,
   toSql,
   trim,
@@ -113,6 +119,12 @@ test("universal SQL functions construct typed SQL wrappers", () => {
   assert.ok(currentTime());
   assert.ok(literal("static"));
   assert.ok(nest(eq(users.id, "u1")));
+  assert.equal(escapeLikePattern("100%_off\\deal"), "100\\%\\_off\\\\deal");
+  assert.ok(contains(users.email, "100%"));
+  assert.ok(startsWith(users.email, "user_"));
+  assert.ok(endsWith(users.email, ".com"));
+  assert.ok(increment(users.score, 5));
+  assert.ok(decrement(users.score));
 });
 
 test("buildKeysetCursor, extractKeysetCursor, and toSql work for multi-column cursors", () => {

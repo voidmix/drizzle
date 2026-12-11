@@ -1,18 +1,31 @@
+import type { AnyRelations, EmptyRelations } from "drizzle-orm";
+import type { DrizzleSQLiteConfig } from "drizzle-orm/sqlite-core";
 import { createSqliteClient, type SqliteClient } from "../sqlite/client.js";
 
-export interface TestSqliteOptions {
+export interface TestSqliteOptions<TRelations extends AnyRelations = EmptyRelations> {
   /** Optional raw SQL DDL executed immediately on startup. */
   ddl?: string;
   /** Optional Drizzle Kit migrations folder applied via `drizzle-orm/node-sqlite/migrator`. */
   migrationsFolder?: string;
+  /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
+  relations?: TRelations;
+  /** Optional Drizzle query logger. */
+  logger?: DrizzleSQLiteConfig<TRelations>["logger"];
 }
 
 /**
  * Creates an ephemeral `:memory:` built-in `node:sqlite` + Drizzle v1 client for fast unit tests.
  * Zero dependency on `@electric-sql/pglite` or PostgreSQL drivers.
  */
-export function createTestSqlite(options: TestSqliteOptions = {}): SqliteClient {
-  const client = createSqliteClient({ path: ":memory:", wal: false });
+export function createTestSqlite<TRelations extends AnyRelations = EmptyRelations>(
+  options: TestSqliteOptions<TRelations> = {},
+): SqliteClient<TRelations> {
+  const client = createSqliteClient<TRelations>({
+    path: ":memory:",
+    wal: false,
+    ...(options.relations !== undefined ? { relations: options.relations } : {}),
+    ...(options.logger !== undefined ? { logger: options.logger } : {}),
+  });
   if (options.ddl) {
     client.raw.exec(options.ddl);
   }

@@ -1,5 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
+import { escapeLikePattern } from "../sql/expressions.js";
 import { assertSafeSqlType } from "../sql/utils.js";
 
 /**
@@ -67,4 +68,25 @@ export function pgJsonbAgg<TItem>(expr: SQL<TItem>): SQL<TItem[]> {
  */
 export function pgUuidV7(): SQL<string> {
   return sql<string>`uuidv7()`;
+}
+
+/**
+ * Safe PostgreSQL case-insensitive substring filter (`column ILIKE '%escaped%' ESCAPE '\'`).
+ */
+export function pgIContains(column: SQLWrapper, value: string): SQL {
+  return sql`${column} ILIKE ${`%${escapeLikePattern(value)}%`} ESCAPE '\\'`;
+}
+
+/**
+ * Safe PostgreSQL case-insensitive prefix filter (`column ILIKE 'escaped%' ESCAPE '\'`).
+ */
+export function pgIStartsWith(column: SQLWrapper, value: string): SQL {
+  return sql`${column} ILIKE ${`${escapeLikePattern(value)}%`} ESCAPE '\\'`;
+}
+
+/**
+ * Safe PostgreSQL case-insensitive suffix filter (`column ILIKE '%escaped' ESCAPE '\'`).
+ */
+export function pgIEndsWith(column: SQLWrapper, value: string): SQL {
+  return sql`${column} ILIKE ${`%${escapeLikePattern(value)}`} ESCAPE '\\'`;
 }

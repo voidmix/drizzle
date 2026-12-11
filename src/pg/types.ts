@@ -5,15 +5,20 @@ import type { PgAsyncDatabase, PgAsyncTransaction, PgQueryResultHKT } from "driz
  * Driver-agnostic Drizzle v1 PostgreSQL database handle.
  * Works with `postgres.js`, `@electric-sql/pglite`, `node-postgres`, Neon, or Bun SQL.
  */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type PgDatabaseHandle = PgAsyncDatabase<PgQueryResultHKT, AnyRelations>;
+export type PgDatabaseHandle<TRelations extends AnyRelations = AnyRelations> = PgAsyncDatabase<
+  PgQueryResultHKT,
+  TRelations
+>;
 
 /**
  * Driver-agnostic Drizzle v1 PostgreSQL transaction handle.
  */
-export type PgTransactionHandle = PgAsyncTransaction<PgQueryResultHKT, AnyRelations>;
+export type PgTransactionHandle<TRelations extends AnyRelations = AnyRelations> =
+  PgAsyncTransaction<PgQueryResultHKT, TRelations>;
 
 /**
  * Accepts either a root PostgreSQL database handle or an active transaction handle.
  */
-export type PgExecutor = PgDatabaseHandle | PgTransactionHandle;
+export type PgExecutor<TRelations extends AnyRelations = AnyRelations> =
+  | PgDatabaseHandle<TRelations>
+  | PgTransactionHandle<TRelations>;

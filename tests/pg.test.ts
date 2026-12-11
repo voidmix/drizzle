@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { asc, eq, gt, sql } from "drizzle-orm";
+import { asc, defineRelations, eq, gt, sql } from "drizzle-orm";
 import { integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import {
   abs,
@@ -8,8 +8,12 @@ import {
   ceil,
   coalesce,
   concatWithSeparator,
+  contains,
   currentDate,
+  decrement,
+  endsWith,
   floor,
+  increment,
   isDbErrorCode,
   isNotFoundError,
   length,
@@ -22,6 +26,7 @@ import {
   power,
   round,
   sqrt,
+  startsWith,
   substring,
   toSql,
   trim,
@@ -40,6 +45,9 @@ import {
   pgExistsRow,
   pgFindByIds,
   pgFindManyAndCount,
+  pgIContains,
+  pgIEndsWith,
+  pgIStartsWith,
   pgJsonAgg,
   pgJsonbAgg,
   pgJsonObject,
@@ -354,26 +362,49 @@ test("@voidmix/drizzle/pg repository: withTx, extend, orThrow, updatedAt, softDe
     let clockMs = Date.parse("2026-07-01T10:00:00.000Z");
     const repo = createPgRepository(pg.db, accounts, {
       idColumn: accounts.id,
+      createdAtColumn: accounts.createdAt,
       updatedAtColumn: accounts.updatedAt,
       deletedAtColumn: accounts.deletedAt,
       now: () => new Date(clockMs),
-    }).extend((base) => ({
-      findByEmail(email: string) {
-        return base.findOne(eq(accounts.email, email));
-      },
-    }));
+    })
+      .extend((base) => ({
+        findByEmail(email: string) {
+          return base.findOne(eq(accounts.email, email));
+        },
+      }))
+      .extend((base) => ({
+        async requireByEmail(email: string) {
+          const found = await base.findByEmail(email);
+          if (!found) throw new Error("missing");
+          return found;
+        },
+      }));
 
+    const initialCreatedMs = clockMs;
     const created = await repo.insert({
       id: "r1",
       email: "r1@voidmix.com",
       name: "Repo One",
       secret: "s1",
       score: 10,
-      createdAt: new Date(clockMs),
-      updatedAt: new Date(clockMs),
     });
     assert.equal(created.id, "r1");
-    assert.equal((await repo.findByEmail("r1@voidmix.com"))?.id, "r1");
+    assert.equal(created.createdAt.getTime(), initialCreatedMs);
+    assert.equal((await repo.requireByEmail("r1@voidmix.com")).id, "r1");
+
+    // Upsert preserves original createdAt while advancing updatedAt
+    clockMs += 30_000;
+    const upsertedPreservingCreated = await repo.upsert([
+      {
+        id: "r1",
+        email: "r1@voidmix.com",
+        name: "Repo One Upserted",
+        secret: "s1",
+        score: 10,
+      },
+    ]);
+    assert.equal(upsertedPreservingCreated[0]?.createdAt.getTime(), initialCreatedMs);
+    assert.equal(upsertedPreservingCreated[0]?.updatedAt.getTime(), clockMs);
 
     // Automatic updatedAt stamping on updateByIdOrThrow
     clockMs += 60_000;
@@ -478,6 +509,83 @@ test("@voidmix/drizzle/pg repository: withTx, extend, orThrow, updatedAt, softDe
     assert.equal(await repo.deleteByIds(["r2", "r3"]), 2);
     assert.equal(await repo.deleteWhere(eq(accounts.id, "r1")), 1);
     assert.equal(await repo.count(), 0);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("@voidmix/drizzle/pg safe LIKE/ILIKE filters, increment/decrement, and Drizzle v1 relations passthrough", async () => {
+  const relations = defineRelations({ accounts, projects }, (r) => ({
+    accounts: {
+      projects: r.many.projects({
+        from: r.accounts.id,
+        to: r.projects.accountId,
+      }),
+    },
+  }));
+
+  const pg = await createTestPg({ ddl: DDL, relations });
+  try {
+    await pgBatchInsert(pg.db, accounts, [
+      { id: "s1", email: "50%_off@voidmix.com", name: "Promo_User", secret: "s", score: 10 },
+      { id: "s2", email: "5000_off@voidmix.com", name: "RegularUser", secret: "s", score: 20 },
+    ]);
+    await pgBatchInsert(pg.db, projects, [
+      { id: "pr1", accountId: "s1", title: "Launch" },
+      { id: "pr2", accountId: "s1", title: "Scale" },
+    ]);
+
+    // Wildcard `%` and `_` are escaped literally
+    const exactMatch = await pg.db
+      .select()
+      .from(accounts)
+      .where(pgIContains(accounts.email, "50%_OFF"));
+    assert.deepEqual(
+      exactMatch.map((r) => r.id),
+      ["s1"],
+    );
+    assert.equal(
+      (await pg.db.select().from(accounts).where(pgIStartsWith(accounts.name, "promo_"))).length,
+      1,
+    );
+    assert.equal(
+      (await pg.db.select().from(accounts).where(pgIEndsWith(accounts.email, "VOIDMIX.COM")))
+        .length,
+      2,
+    );
+    assert.equal(
+      (await pg.db.select().from(accounts).where(contains(accounts.name, "Promo_"))).length,
+      1,
+    );
+    assert.equal(
+      (await pg.db.select().from(accounts).where(startsWith(accounts.name, "Regular"))).length,
+      1,
+    );
+    assert.equal(
+      (await pg.db.select().from(accounts).where(endsWith(accounts.name, "User"))).length,
+      2,
+    );
+
+    // Atomic increment / decrement
+    await pg.db
+      .update(accounts)
+      .set({ score: increment(accounts.score, 5) })
+      .where(eq(accounts.id, "s1"));
+    await pg.db
+      .update(accounts)
+      .set({ score: decrement(accounts.score, 3) })
+      .where(eq(accounts.id, "s2"));
+    const scores = await pg.db.select().from(accounts).orderBy(asc(accounts.id));
+    assert.equal(scores[0]?.score, 15);
+    assert.equal(scores[1]?.score, 17);
+
+    // Full Drizzle v1 relational query via relations passthrough
+    const withProjects = await pg.db.query.accounts.findFirst({
+      where: { id: "s1" },
+      with: { projects: true },
+    });
+    assert.equal(withProjects?.id, "s1");
+    assert.equal(withProjects?.projects.length, 2);
   } finally {
     await pg.close();
   }

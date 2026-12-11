@@ -1,11 +1,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
+import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import { drizzle, type NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import { migrate } from "drizzle-orm/node-sqlite/migrator";
+import type { DrizzleSQLiteConfig } from "drizzle-orm/sqlite-core";
 import type { SqliteTransactionClient } from "./types.js";
 
-export interface CreateSqliteClientOptions {
+export interface CreateSqliteClientOptions<TRelations extends AnyRelations = EmptyRelations> {
   /** Path to SQLite database file, or `:memory:` for ephemeral in-memory databases. */
   path: string;
   /** Enable WAL journal mode for file-backed DBs (default: true). */
@@ -20,6 +22,12 @@ export interface CreateSqliteClientOptions {
   dirMode?: number;
   /** Open read-only (default: false). */
   readOnly?: boolean;
+  /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
+  relations?: TRelations;
+  /** Optional Drizzle query logger. */
+  logger?: DrizzleSQLiteConfig<TRelations>["logger"];
+  /** Additional Drizzle SQLite config overrides (`jit`, `paramsInErrors`, `codecs`). */
+  drizzleConfig?: Omit<DrizzleSQLiteConfig<TRelations>, "relations" | "logger">;
 }
 
 export interface SqliteIntegrityResult {
@@ -27,10 +35,12 @@ export interface SqliteIntegrityResult {
   result: string;
 }
 
-export interface SqliteClient extends SqliteTransactionClient {
+export interface SqliteClient<
+  TRelations extends AnyRelations = EmptyRelations,
+> extends SqliteTransactionClient {
   /** Strongly-typed Drizzle v1 `node-sqlite` database instance. */
-  readonly db: NodeSQLiteDatabase;
-  /** Direct escape hatch to Node 24 / Bun built-in `DatabaseSync` (for FTS5, PRAGMAs, custom SQL). */
+  readonly db: NodeSQLiteDatabase<TRelations>;
+  /** Direct escape hatch to Node / Bun built-in `DatabaseSync` (for FTS5, PRAGMAs, custom SQL). */
   readonly raw: DatabaseSync;
   readonly path: string;
   /** Runs synchronous Drizzle Kit SQL migrations from the given folder. */
@@ -43,7 +53,9 @@ export interface SqliteClient extends SqliteTransactionClient {
   close(): void;
 }
 
-export function createSqliteClient(options: CreateSqliteClientOptions): SqliteClient {
+export function createSqliteClient<TRelations extends AnyRelations = EmptyRelations>(
+  options: CreateSqliteClientOptions<TRelations>,
+): SqliteClient<TRelations> {
   const isMemory = options.path === ":memory:";
   const readOnly = options.readOnly ?? false;
 
@@ -76,7 +88,12 @@ export function createSqliteClient(options: CreateSqliteClientOptions): SqliteCl
     }
   }
 
-  const db = drizzle({ client: raw });
+  const db = drizzle({
+    client: raw,
+    ...options.drizzleConfig,
+    ...(options.relations !== undefined ? { relations: options.relations } : {}),
+    ...(options.logger !== undefined ? { logger: options.logger } : {}),
+  }) as NodeSQLiteDatabase<TRelations>;
   let txDepth = 0;
 
   return {
