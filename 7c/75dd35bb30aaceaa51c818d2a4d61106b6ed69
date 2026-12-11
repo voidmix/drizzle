@@ -1,0 +1,26 @@
+.github/workflows/ci.yml
+  h_f0766e80fd3864 21-23,25,27
+.github/workflows/publish.yml
+  h_f0766e80fd3864 25-27,39,41
+README.md
+  h_f0766e80fd3864 20,22-24,131-132
+bun.lock
+  h_f0766e80fd3864 1-220
+package.json
+  h_f0766e80fd3864 67-68,70,102
+scripts/release.mjs
+  h_f0766e80fd3864 6,24
+src/sqlite.ts
+  h_f0766e80fd3864 143-152
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "7c75dd35bb30aaceaa51c818d2a4d61106b6ed69",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
