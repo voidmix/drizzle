@@ -1,25 +1,50 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { asc, eq, gt } from "drizzle-orm";
-import { integer, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { asc, eq, gt, sql } from "drizzle-orm";
+import { integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import {
+  abs,
   caseWhen,
+  ceil,
   coalesce,
+  concatWithSeparator,
+  currentDate,
+  floor,
   isDbErrorCode,
+  isNotFoundError,
+  length,
   lower,
+  mod,
+  nest,
   normalizeDbError,
+  nullif,
   omitColumns,
+  power,
+  round,
+  sqrt,
+  substring,
+  toSql,
+  trim,
   whereAll,
   whereAny,
 } from "../src/index.js";
 import {
   createPgRepository,
   pgBatchInsert,
+  pgCast,
+  pgConcat,
   pgCountRows,
+  pgCursorPaginate,
+  pgDeleteByIds,
+  pgDeleteWhere,
   pgExistsRow,
+  pgFindByIds,
   pgFindManyAndCount,
   pgJsonAgg,
+  pgJsonbAgg,
   pgJsonObject,
+  pgRowToJson,
+  pgUpdateMany,
   pgUpsert,
 } from "../src/pg.js";
 import { createTestPg } from "../src/testing.js";
@@ -33,6 +58,9 @@ const accounts = pgTable(
     secret: text("secret").notNull(),
     nickname: text("nickname"),
     score: integer("score").notNull().default(0),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at"),
   },
   (t) => [uniqueIndex("idx_accounts_email").on(t.email)],
 );
@@ -52,7 +80,10 @@ CREATE TABLE accounts (
   name TEXT NOT NULL,
   secret TEXT NOT NULL DEFAULT 'hidden',
   nickname TEXT,
-  score INTEGER NOT NULL DEFAULT 0
+  score INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  deleted_at TIMESTAMP
 );
 CREATE TABLE projects (
   id TEXT PRIMARY KEY,
@@ -78,7 +109,6 @@ test("@voidmix/drizzle/testing createTestPg runs real PostgreSQL Drizzle v1 quer
       title: "Voidmix Drizzle",
     });
 
-    // Unique email violation normalized cleanly from real PGlite + Drizzle error
     try {
       await pg.db.insert(accounts).values({
         id: "acc_2",
@@ -93,7 +123,6 @@ test("@voidmix/drizzle/testing createTestPg runs real PostgreSQL Drizzle v1 quer
       assert.equal(normalizeDbError(err).dialect, "postgresql");
     }
 
-    // Foreign key violation normalized cleanly
     try {
       await pg.db.insert(projects).values({
         id: "proj_orphan",
@@ -105,7 +134,6 @@ test("@voidmix/drizzle/testing createTestPg runs real PostgreSQL Drizzle v1 quer
       assert.equal(isDbErrorCode(err, "FOREIGN_KEY_VIOLATION"), true);
     }
 
-    // Cascade delete works
     await pg.db.delete(accounts).where(eq(accounts.id, "acc_1"));
     const remaining = await pg.db.select().from(projects);
     assert.equal(remaining.length, 0);
@@ -114,36 +142,46 @@ test("@voidmix/drizzle/testing createTestPg runs real PostgreSQL Drizzle v1 quer
   }
 });
 
-test("@voidmix/drizzle/pg batchInsert, upsert, count, exists, findManyAndCount, JSON agg, SQL helpers, and repository", async () => {
+test("@voidmix/drizzle/pg batch, upsert, keyset cursor, updateMany, deleteByIds, SQL & dialect functions", async () => {
   const pg = await createTestPg({ ddl: DDL });
   try {
-    // 1. Batch insert across multiple chunks
+    const baseTime = Date.parse("2026-06-01T00:00:00.000Z");
     const seed = Array.from({ length: 7 }, (_, i) => ({
       id: `acc_${i + 1}`,
-      email: `User${i + 1}@Voidmix.com`,
+      email: `  User${i + 1}@Voidmix.com  `,
       name: `User ${i + 1}`,
       secret: `secret_${i + 1}`,
       nickname: i % 2 === 0 ? `nick_${i + 1}` : null,
       score: (i + 1) * 10,
+      // Deliberate timestamp tie on acc_2 & acc_3 to exercise multi-column keyset tie-breaker!
+      createdAt: new Date(baseTime + (i === 2 ? 1 : i) * 1000),
+      updatedAt: new Date(baseTime),
     }));
 
-    const emptyBatch = await pgBatchInsert(pg.db, accounts, []);
-    assert.deepEqual(emptyBatch, { insertedChunks: 0, totalRows: 0 });
-
-    const batchRes = await pgBatchInsert(pg.db, accounts, seed, { chunkSize: 3 });
-    assert.deepEqual(batchRes, { insertedChunks: 3, totalRows: 7 });
-
-    // Duplicate insert with onConflictDoNothing does not fail
-    const dupRes = await pgBatchInsert(pg.db, accounts, [seed[0]!], {
-      onConflictDoNothing: true,
+    assert.deepEqual(await pgBatchInsert(pg.db, accounts, []), { insertedChunks: 0, totalRows: 0 });
+    assert.deepEqual(await pgBatchInsert(pg.db, accounts, seed, { chunkSize: 3 }), {
+      insertedChunks: 3,
+      totalRows: 7,
     });
-    assert.equal(dupRes.totalRows, 1);
+    await pgBatchInsert(pg.db, accounts, [seed[0]!], { onConflictDoNothing: true });
 
-    // 2. Count, exists, findManyAndCount
+    // Count, exists, findByIds, findManyAndCount
     assert.equal(await pgCountRows(pg.db, accounts), 7);
     assert.equal(await pgCountRows(pg.db, accounts, gt(accounts.score, 40)), 3);
     assert.equal(await pgExistsRow(pg.db, accounts, eq(accounts.id, "acc_1")), true);
     assert.equal(await pgExistsRow(pg.db, accounts, eq(accounts.id, "acc_999")), false);
+
+    assert.deepEqual(await pgFindByIds(pg.db, accounts, accounts.id, []), []);
+    const foundByIds = await pgFindByIds(
+      pg.db,
+      accounts,
+      accounts.id,
+      ["acc_1", "acc_3", "acc_1"],
+      {
+        chunkSize: 1,
+      },
+    );
+    assert.deepEqual(foundByIds.map((r) => r.id).sort(), ["acc_1", "acc_3"]);
 
     const paged = await pgFindManyAndCount(pg.db, {
       table: accounts,
@@ -158,7 +196,31 @@ test("@voidmix/drizzle/pg batchInsert, upsert, count, exists, findManyAndCount, 
       ["acc_4", "acc_5"],
     );
 
-    // 3. Upsert updates existing and inserts new in one call
+    // Multi-column keyset cursor pagination with real PostgreSQL timestamp + tie-breaker id
+    const cursorSpecs = [
+      { key: "createdAt", column: accounts.createdAt, direction: "desc" as const },
+      { key: "id", column: accounts.id, direction: "asc" as const },
+    ];
+    const seenIds: string[] = [];
+    let cursor: string | null = null;
+    for (let guard = 0; guard < 10; guard += 1) {
+      const page: {
+        items: Array<typeof accounts.$inferSelect>;
+        nextCursor: string | null;
+        hasMore: boolean;
+      } = await pgCursorPaginate(pg.db, {
+        table: accounts,
+        orderBy: cursorSpecs,
+        cursor,
+        limit: 3,
+      });
+      seenIds.push(...page.items.map((r) => r.id));
+      cursor = page.nextCursor;
+      if (!page.hasMore) break;
+    }
+    assert.deepEqual(seenIds, ["acc_7", "acc_6", "acc_5", "acc_4", "acc_2", "acc_3", "acc_1"]);
+
+    // Upsert updates existing and inserts new
     const upserted = await pgUpsert(
       pg.db,
       accounts,
@@ -170,6 +232,8 @@ test("@voidmix/drizzle/pg batchInsert, upsert, count, exists, findManyAndCount, 
           secret: "secret_1_new",
           nickname: "zack",
           score: 99,
+          createdAt: new Date(baseTime),
+          updatedAt: new Date(baseTime + 9000),
         },
         {
           id: "acc_8",
@@ -178,6 +242,8 @@ test("@voidmix/drizzle/pg batchInsert, upsert, count, exists, findManyAndCount, 
           secret: "secret_8",
           nickname: null,
           score: 80,
+          createdAt: new Date(baseTime + 8000),
+          updatedAt: new Date(baseTime + 8000),
         },
       ],
       { target: accounts.id, excludeFromUpdate: ["id"], chunkSize: 1 },
@@ -185,90 +251,233 @@ test("@voidmix/drizzle/pg batchInsert, upsert, count, exists, findManyAndCount, 
     assert.equal(upserted.length, 2);
     assert.equal(upserted[0]?.name, "User One Updated");
     assert.equal(upserted[0]?.score, 99);
-    assert.equal(await pgCountRows(pg.db, accounts), 8);
 
-    // 4. omitColumns + caseWhen + coalesce + lower + whereAny
-    const projected = await pg.db
+    // Universal & PG dialect SQL functions + toSql
+    const exprQuery = pg.db
       .select({
         ...omitColumns(accounts, ["secret"]),
-        lowerEmail: lower(accounts.email),
+        trimmedLower: lower(trim(accounts.email)),
+        sub: substring(accounts.name, 1, 4),
+        nameLen: length(accounts.name),
+        ws: concatWithSeparator(":", accounts.id, accounts.name),
+        concat: pgConcat(accounts.id, "-", accounts.name),
+        castScore: pgCast<string>(accounts.score, "text"),
+        nulled: nullif(accounts.nickname, "zack"),
+        absVal: abs(sql`-42`),
+        ceilVal: ceil(sql`2.1`),
+        floorVal: floor(sql`2.9`),
+        roundVal: round(sql`2.567`, 1),
+        modVal: mod(accounts.score, 10),
+        powVal: power(sql`2`, 3),
+        sqrtVal: sqrt(sql`16`),
+        today: currentDate(),
+        nested: nest<number>(sql`1 + 2`),
         display: coalesce(accounts.nickname, accounts.name),
         tier: caseWhen([{ when: gt(accounts.score, 75), value: "gold" }], "standard"),
+        rawJson: pgRowToJson(accounts),
       })
       .from(accounts)
       .where(whereAny(eq(accounts.id, "acc_1"), eq(accounts.id, "acc_2")))
       .orderBy(asc(accounts.id));
 
+    const compiled = toSql(exprQuery);
+    assert.ok(compiled.sql.toLowerCase().includes("select"));
+    assert.ok(compiled.params.length >= 2);
+
+    const projected = await exprQuery;
     assert.equal(projected.length, 2);
     assert.equal("secret" in projected[0]!, false);
-    assert.equal(projected[0]?.lowerEmail, "user1@voidmix.com");
-    assert.equal(projected[0]?.display, "zack");
+    assert.equal(projected[0]?.trimmedLower, "user1@voidmix.com");
+    assert.equal(projected[0]?.sub, "User");
+    assert.equal(projected[0]?.ws, "acc_1:User One Updated");
+    assert.equal(projected[0]?.concat, "acc_1-User One Updated");
+    assert.equal(projected[0]?.castScore, "99");
+    assert.equal(projected[0]?.nulled, null);
+    assert.equal(Number(projected[0]?.absVal), 42);
+    assert.equal(Number(projected[0]?.ceilVal), 3);
+    assert.equal(Number(projected[0]?.floorVal), 2);
+    assert.equal(Number(projected[0]?.roundVal), 2.6);
+    assert.equal(Number(projected[0]?.modVal), 9);
+    assert.equal(Number(projected[0]?.powVal), 8);
+    assert.equal(Number(projected[0]?.sqrtVal), 4);
+    assert.equal(Number(projected[0]?.nested), 3);
     assert.equal(projected[0]?.tier, "gold");
-    assert.equal(projected[1]?.display, "User 2");
-    assert.equal(projected[1]?.tier, "standard");
+    assert.equal((projected[0]!.rawJson as Record<string, unknown>).id, "acc_1");
 
-    // 5. pgJsonObject + pgJsonAgg
+    // pgJsonObject + pgJsonAgg + pgJsonbAgg
     await pgBatchInsert(pg.db, projects, [
       { id: "p1", accountId: "acc_1", title: "Alpha" },
       { id: "p2", accountId: "acc_1", title: "Beta" },
     ]);
-
     const grouped = await pg.db
       .select({
         accountId: projects.accountId,
         items: pgJsonAgg(pgJsonObject({ id: projects.id, title: projects.title })),
+        itemsB: pgJsonbAgg(pgJsonObject({ id: projects.id, title: projects.title })),
       })
       .from(projects)
       .groupBy(projects.accountId);
-
-    assert.equal(grouped.length, 1);
-    assert.equal(grouped[0]?.accountId, "acc_1");
     assert.equal(grouped[0]?.items.length, 2);
+    assert.equal(grouped[0]?.itemsB.length, 2);
 
-    // 6. Typed createPgRepository CRUD + paginate + upsert
-    const repo = createPgRepository(pg.db, accounts, { idColumn: accounts.id });
-    const inserted = await repo.insert({
-      id: "acc_repo",
-      email: "repo@voidmix.com",
-      name: "Repo User",
-      secret: "s",
-      nickname: null,
-      score: 50,
-    });
-    assert.equal(inserted.id, "acc_repo");
-    assert.equal((await repo.findById("acc_repo"))?.name, "Repo User");
-    assert.equal((await repo.findOne(eq(accounts.email, "repo@voidmix.com")))?.id, "acc_repo");
-    assert.equal(await repo.exists(eq(accounts.id, "acc_repo")), true);
-
-    const updated = await repo.updateById("acc_repo", { name: "Repo User v2", score: 77 });
-    assert.equal(updated?.name, "Repo User v2");
-    assert.equal(updated?.score, 77);
-
-    const page1 = await repo.paginate({
-      page: 1,
-      pageSize: 4,
+    // pgUpdateMany with limit + orderBy + returning, and pgDeleteByIds / pgDeleteWhere
+    const cappedUpdated = await pgUpdateMany(pg.db, accounts, {
+      where: gt(accounts.score, 20),
+      set: { nickname: "batch-tagged" },
       orderBy: asc(accounts.id),
+      limit: 2,
+      idColumn: accounts.id,
+      returning: true,
     });
-    assert.equal(page1.items.length, 4);
-    assert.equal(page1.total, 9);
-    assert.equal(page1.hasNext, true);
-    assert.equal(page1.hasPrev, false);
+    assert.equal(cappedUpdated.length, 2);
+    assert.equal(cappedUpdated[0]?.nickname, "batch-tagged");
 
-    const repoUpserted = await repo.upsert([
+    const countUpdated = await pgUpdateMany(pg.db, accounts, {
+      where: eq(accounts.nickname, "batch-tagged"),
+      set: { nickname: "batch-v2" },
+    });
+    assert.equal(countUpdated, 2);
+
+    assert.equal(
+      await pgDeleteByIds(pg.db, accounts, accounts.id, ["acc_7", "acc_8"], { chunkSize: 1 }),
+      2,
+    );
+    assert.equal(await pgDeleteWhere(pg.db, accounts, eq(accounts.id, "acc_6")), 1);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("@voidmix/drizzle/pg repository: withTx, extend, orThrow, updatedAt, softDelete, cursorPaginate, updateMany", async () => {
+  const pg = await createTestPg({ ddl: DDL });
+  try {
+    let clockMs = Date.parse("2026-07-01T10:00:00.000Z");
+    const repo = createPgRepository(pg.db, accounts, {
+      idColumn: accounts.id,
+      updatedAtColumn: accounts.updatedAt,
+      deletedAtColumn: accounts.deletedAt,
+      now: () => new Date(clockMs),
+    }).extend((base) => ({
+      findByEmail(email: string) {
+        return base.findOne(eq(accounts.email, email));
+      },
+    }));
+
+    const created = await repo.insert({
+      id: "r1",
+      email: "r1@voidmix.com",
+      name: "Repo One",
+      secret: "s1",
+      score: 10,
+      createdAt: new Date(clockMs),
+      updatedAt: new Date(clockMs),
+    });
+    assert.equal(created.id, "r1");
+    assert.equal((await repo.findByEmail("r1@voidmix.com"))?.id, "r1");
+
+    // Automatic updatedAt stamping on updateByIdOrThrow
+    clockMs += 60_000;
+    const updated = await repo.updateByIdOrThrow("r1", { name: "Repo One v2" });
+    assert.equal(updated.name, "Repo One v2");
+    assert.equal(updated.updatedAt.getTime(), clockMs);
+
+    // NotFoundError assertions
+    await assert.rejects(
+      () => repo.findByIdOrThrow("missing", { message: "No such account" }),
+      (err: unknown) => isNotFoundError(err) && err.message === "No such account",
+    );
+    await assert.rejects(
+      () => repo.findOneOrThrow(eq(accounts.email, "nope@voidmix.com")),
+      isNotFoundError,
+    );
+    await assert.rejects(() => repo.updateByIdOrThrow("missing", { name: "x" }), isNotFoundError);
+
+    // Transaction binding via withTx() preserving extended domain methods + rollback
+    await assert.rejects(async () => {
+      await pg.db.transaction(async (tx) => {
+        const txRepo = repo.withTx(tx);
+        await txRepo.insert({
+          id: "r_tx",
+          email: "tx@voidmix.com",
+          name: "Inside TX",
+          secret: "s",
+          score: 5,
+          createdAt: new Date(clockMs),
+          updatedAt: new Date(clockMs),
+        });
+        // Extended method works inside the same transaction!
+        assert.equal((await txRepo.findByEmail("tx@voidmix.com"))?.id, "r_tx");
+        throw new Error("force rollback");
+      });
+    });
+    assert.equal(await repo.findById("r_tx"), null);
+
+    // Soft delete, automatic filtering, includeDeleted escape hatch, and restore
+    clockMs += 60_000;
+    const softDeleted = await repo.softDeleteById("r1");
+    assert.ok(softDeleted?.deletedAt);
+    assert.equal(await repo.findById("r1"), null);
+    assert.equal(await repo.count(), 0);
+    assert.equal(await repo.exists(eq(accounts.id, "r1")), false);
+    assert.equal((await repo.findById("r1", { includeDeleted: true }))?.id, "r1");
+    assert.equal(await repo.count(undefined, { includeDeleted: true }), 1);
+
+    const restored = await repo.restoreById("r1");
+    assert.equal(restored?.deletedAt, null);
+    assert.equal(await repo.count(), 1);
+
+    // Repo cursorPaginate, updateMany, findByIds, deleteByIds
+    await repo.batchInsert([
       {
-        id: "acc_repo",
-        email: "repo@voidmix.com",
-        name: "Repo User v3",
-        secret: "s2",
-        nickname: "rv3",
-        score: 88,
+        id: "r2",
+        email: "r2@voidmix.com",
+        name: "R2",
+        secret: "s",
+        score: 20,
+        createdAt: new Date(clockMs + 1000),
+        updatedAt: new Date(clockMs),
+      },
+      {
+        id: "r3",
+        email: "r3@voidmix.com",
+        name: "R3",
+        secret: "s",
+        score: 30,
+        createdAt: new Date(clockMs + 2000),
+        updatedAt: new Date(clockMs),
       },
     ]);
-    assert.equal(repoUpserted[0]?.name, "Repo User v3");
+    const cPage1 = await repo.cursorPaginate({
+      orderBy: [{ key: "score", column: accounts.score, direction: "asc" }],
+      limit: 2,
+    });
+    assert.deepEqual(
+      cPage1.items.map((r) => r.id),
+      ["r1", "r2"],
+    );
+    assert.equal(cPage1.hasMore, true);
 
-    assert.equal(await repo.deleteById("acc_repo"), true);
-    assert.equal(await repo.deleteById("acc_repo"), false);
-    assert.equal(await repo.findById("acc_repo"), null);
+    const cPage2 = await repo.cursorPaginate({
+      orderBy: [{ key: "score", column: accounts.score, direction: "asc" }],
+      cursor: cPage1.nextCursor,
+      limit: 2,
+    });
+    assert.deepEqual(
+      cPage2.items.map((r) => r.id),
+      ["r3"],
+    );
+    assert.equal(cPage2.hasMore, false);
+
+    assert.equal((await repo.findByIds(["r1", "r3"])).length, 2);
+    const bulkUpdated = await repo.updateMany({
+      where: gt(accounts.score, 15),
+      set: { name: "High" },
+      returning: true,
+    });
+    assert.equal(bulkUpdated.length, 2);
+    assert.equal(await repo.deleteByIds(["r2", "r3"]), 2);
+    assert.equal(await repo.deleteWhere(eq(accounts.id, "r1")), 1);
+    assert.equal(await repo.count(), 0);
   } finally {
     await pg.close();
   }

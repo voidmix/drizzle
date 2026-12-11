@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  DbNotFoundError,
   isDbErrorCode,
+  isNotFoundError,
   isRetryableDbError,
   normalizeDbError,
+  orThrow,
   VoidmixDbError,
   withDbRetry,
 } from "../src/index.js";
@@ -69,4 +72,21 @@ test("withDbRetry retries transient DB errors and immediately throws non-retryab
     ),
   );
   assert.equal(nonRetryAttempts, 1);
+});
+
+test("orThrow and DbNotFoundError unwrap sync and async values or throw cleanly", async () => {
+  assert.equal(orThrow("found"), "found");
+  assert.equal(await orThrow(Promise.resolve(42)), 42);
+
+  assert.throws(
+    () => orThrow(null, "User missing"),
+    (err: unknown) =>
+      isNotFoundError(err) && err.code === "NOT_FOUND" && err.message === "User missing",
+  );
+
+  await assert.rejects(
+    () =>
+      orThrow(Promise.resolve(undefined), () => new DbNotFoundError("Gone", { entity: "User" })),
+    (err: unknown) => isNotFoundError(err) && err.entity === "User" && err.message === "Gone",
+  );
 });

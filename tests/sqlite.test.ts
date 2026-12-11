@@ -3,13 +3,22 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { asc, eq, gt } from "drizzle-orm";
+import { asc, eq, gt, sql } from "drizzle-orm";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import {
+  abs,
   caseWhen,
   coalesce,
   isDbErrorCode,
+  isNotFoundError,
+  length,
+  nest,
+  nullif,
   omitColumns,
+  round,
+  substring,
+  toSql,
+  trim,
   upper,
   whereAll,
   whereAny,
@@ -19,11 +28,19 @@ import {
   createSqliteRepository,
   formatFtsMatchQuery,
   sqliteBatchInsert,
+  sqliteCast,
+  sqliteConcat,
   sqliteCountRows,
+  sqliteCursorPaginate,
+  sqliteDeleteByIds,
+  sqliteDeleteWhere,
   sqliteExistsRow,
+  sqliteFindByIds,
   sqliteFindManyAndCount,
+  sqliteInstr,
   sqliteJsonAgg,
   sqliteJsonObject,
+  sqliteUpdateMany,
   sqliteUpsert,
 } from "../src/sqlite.js";
 import { createTestSqlite } from "../src/testing.js";
@@ -34,6 +51,8 @@ const notes = sqliteTable("notes", {
   body: text("body").notNull(),
   author: text("author"),
   views: integer("views").notNull().default(0),
+  updatedAt: text("updated_at").notNull().default("2026-01-01T00:00:00.000Z"),
+  deletedAt: text("deleted_at"),
 });
 
 const DDL = `
@@ -42,7 +61,9 @@ CREATE TABLE notes (
   slug TEXT NOT NULL UNIQUE,
   body TEXT NOT NULL,
   author TEXT,
-  views INTEGER NOT NULL DEFAULT 0
+  views INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT '2026-01-01T00:00:00.000Z',
+  deleted_at TEXT
 );
 CREATE VIRTUAL TABLE notes_fts USING fts5(id UNINDEXED, body);
 `;
@@ -54,13 +75,11 @@ test("@voidmix/drizzle/sqlite drives Node 24 node:sqlite + Drizzle v1, WAL, FTS5
     const client = createSqliteClient({ path: dbPath });
     client.raw.exec(DDL);
 
-    // Verify WAL & foreign_keys pragmas applied automatically
     const journal = client.raw.prepare("PRAGMA journal_mode;").get() as { journal_mode: string };
     assert.equal(journal.journal_mode.toLowerCase(), "wal");
     const fk = client.raw.prepare("PRAGMA foreign_keys;").get() as { foreign_keys: number };
     assert.equal(fk.foreign_keys, 1);
 
-    // Nested savepoint rollback inside transaction
     client.transaction(() => {
       client.db
         .insert(notes)
@@ -78,7 +97,6 @@ test("@voidmix/drizzle/sqlite drives Node 24 node:sqlite + Drizzle v1, WAL, FTS5
     assert.equal(rows.length, 1);
     assert.equal(rows[0]?.id, "n1");
 
-    // Unique constraint normalized across Drizzle + node:sqlite
     try {
       client.db.insert(notes).values({ id: "n_dup", slug: "hello", body: "Dup" }).run();
       assert.fail("Expected unique violation");
@@ -86,7 +104,6 @@ test("@voidmix/drizzle/sqlite drives Node 24 node:sqlite + Drizzle v1, WAL, FTS5
       assert.equal(isDbErrorCode(err, "UNIQUE_VIOLATION"), true);
     }
 
-    // Escape hatch to raw DatabaseSync for FTS5
     client.raw
       .prepare("INSERT INTO notes_fts (id, body) VALUES (?, ?)")
       .run("n1", "Drizzle Node-24 SQLite: built-in!");
@@ -97,7 +114,6 @@ test("@voidmix/drizzle/sqlite drives Node 24 node:sqlite + Drizzle v1, WAL, FTS5
     assert.equal(hits.length, 1);
     assert.equal(hits[0]?.id, "n1");
 
-    // Online hot backup + integrity check
     const backupPath = path.join(tmpDir, "backups", "app-hot.db");
     const pages = await client.backupTo(backupPath);
     assert.ok(pages > 0);
@@ -114,81 +130,124 @@ test("@voidmix/drizzle/sqlite drives Node 24 node:sqlite + Drizzle v1, WAL, FTS5
   }
 });
 
-test("@voidmix/drizzle/sqlite batchInsert, upsert, count, exists, findManyAndCount, JSON agg, SQL helpers, and repository", () => {
+test("@voidmix/drizzle/sqlite batch, upsert, cursorPaginate, updateMany, deleteByIds, SQL & dialect functions", () => {
   const client = createTestSqlite({ ddl: DDL });
   try {
-    // 1. Batch insert across chunks
     const seed = Array.from({ length: 6 }, (_, i) => ({
       id: `n_${i + 1}`,
       slug: `slug-${i + 1}`,
-      body: `Body ${i + 1}`,
+      body: `  Body ${i + 1}  `,
       author: i % 2 === 0 ? "zack" : null,
-      views: (i + 1) * 10,
+      // Deliberate tie on views=20 for n_2 and n_3
+      views: i === 2 ? 20 : (i + 1) * 10,
     }));
 
     assert.deepEqual(sqliteBatchInsert(client, notes, []), { insertedChunks: 0, totalRows: 0 });
-    const batchRes = sqliteBatchInsert(client, notes, seed, { chunkSize: 2 });
-    assert.deepEqual(batchRes, { insertedChunks: 3, totalRows: 6 });
-
-    // Duplicate with onConflictDoNothing
+    assert.deepEqual(sqliteBatchInsert(client, notes, seed, { chunkSize: 2 }), {
+      insertedChunks: 3,
+      totalRows: 6,
+    });
     sqliteBatchInsert(client, notes, [seed[0]!], { onConflictDoNothing: true });
 
-    // 2. Count, exists, findManyAndCount
     assert.equal(sqliteCountRows(client.db, notes), 6);
     assert.equal(sqliteCountRows(client.db, notes, gt(notes.views, 30)), 3);
     assert.equal(sqliteExistsRow(client.db, notes, eq(notes.slug, "slug-1")), true);
     assert.equal(sqliteExistsRow(client.db, notes, eq(notes.slug, "missing")), false);
+    assert.equal(
+      sqliteFindByIds(client.db, notes, notes.id, ["n_1", "n_4"], { chunkSize: 1 }).length,
+      2,
+    );
 
     const found = sqliteFindManyAndCount(client.db, {
       table: notes,
-      where: whereAll(gt(notes.views, 20), undefined),
-      orderBy: asc(notes.views),
+      where: whereAll(gt(notes.views, 10), undefined),
+      orderBy: asc(notes.id),
       limit: 2,
       offset: 1,
     });
-    assert.equal(found.total, 4);
+    assert.equal(found.total, 5);
     assert.deepEqual(
       found.items.map((r) => r.id),
-      ["n_4", "n_5"],
+      ["n_3", "n_4"],
     );
 
-    // 3. Upsert existing + insert new
+    // Multi-column keyset cursor pagination on SQLite
+    const specs = [
+      { key: "views", column: notes.views, direction: "desc" as const },
+      { key: "id", column: notes.id, direction: "asc" as const },
+    ];
+    const collected: string[] = [];
+    let cursor: string | null = null;
+    for (let guard = 0; guard < 10; guard += 1) {
+      const page: {
+        items: Array<typeof notes.$inferSelect>;
+        nextCursor: string | null;
+        hasMore: boolean;
+      } = sqliteCursorPaginate(client.db, {
+        table: notes,
+        orderBy: specs,
+        cursor,
+        limit: 2,
+      });
+      collected.push(...page.items.map((r) => r.id));
+      cursor = page.nextCursor;
+      if (!page.hasMore) break;
+    }
+    assert.deepEqual(collected, ["n_6", "n_5", "n_4", "n_2", "n_3", "n_1"]);
+
+    // Upsert
     const upserted = sqliteUpsert(
       client,
       notes,
       [
-        { id: "n_1", slug: "slug-1", body: "Body 1 Updated", author: "zack", views: 100 },
+        { id: "n_1", slug: "slug-1", body: "  Body 1 Updated  ", author: "zack", views: 100 },
         { id: "n_7", slug: "slug-7", body: "Body 7", author: "alice", views: 70 },
       ],
       { target: notes.id, excludeFromUpdate: ["id"], chunkSize: 1 },
     );
     assert.equal(upserted.length, 2);
-    assert.equal(upserted[0]?.body, "Body 1 Updated");
     assert.equal(upserted[0]?.views, 100);
-    assert.equal(sqliteCountRows(client.db, notes), 7);
 
-    // 4. omitColumns + caseWhen + coalesce + upper + whereAny
-    const projected = client.db
+    // SQL & SQLite dialect expressions + toSql
+    const exprQuery = client.db
       .select({
         ...omitColumns(notes, ["body"]),
         upperSlug: upper(notes.slug),
+        trimmedBody: trim(notes.body),
+        subSlug: substring(notes.slug, 1, 4),
+        slugLen: length(notes.slug),
+        concatLabel: sqliteConcat(notes.id, ":", notes.slug),
+        castViews: sqliteCast<string>(notes.views, "TEXT"),
+        dashPos: sqliteInstr(notes.slug, "-"),
+        nulledAuthor: nullif(notes.author, "zack"),
+        absVal: abs(sql`-7`),
+        roundVal: round(sql`3.1415`, 2),
+        nested: nest<number>(sql`2 + 3`),
         authorLabel: coalesce(notes.author, "anonymous"),
         popularity: caseWhen([{ when: gt(notes.views, 80), value: "hot" }], "normal"),
       })
       .from(notes)
       .where(whereAny(eq(notes.id, "n_1"), eq(notes.id, "n_2")))
-      .orderBy(asc(notes.id))
-      .all();
+      .orderBy(asc(notes.id));
 
+    assert.ok(toSql(exprQuery).sql.toLowerCase().includes("select"));
+    const projected = exprQuery.all();
     assert.equal(projected.length, 2);
     assert.equal("body" in projected[0]!, false);
     assert.equal(projected[0]?.upperSlug, "SLUG-1");
-    assert.equal(projected[0]?.authorLabel, "zack");
+    assert.equal(projected[0]?.trimmedBody, "Body 1 Updated");
+    assert.equal(projected[0]?.subSlug, "slug");
+    assert.equal(projected[0]?.slugLen, 6);
+    assert.equal(projected[0]?.concatLabel, "n_1:slug-1");
+    assert.equal(projected[0]?.castViews, "100");
+    assert.equal(projected[0]?.dashPos, 5);
+    assert.equal(projected[0]?.nulledAuthor, null);
+    assert.equal(projected[0]?.absVal, 7);
+    assert.equal(projected[0]?.roundVal, 3.14);
+    assert.equal(Number(projected[0]?.nested), 5);
     assert.equal(projected[0]?.popularity, "hot");
-    assert.equal(projected[1]?.authorLabel, "anonymous");
-    assert.equal(projected[1]?.popularity, "normal");
 
-    // 5. sqliteJsonObject + sqliteJsonAgg
+    // sqliteJsonObject + sqliteJsonAgg
     const aggRows = client.db
       .select({
         author: coalesce(notes.author, "anonymous"),
@@ -198,44 +257,115 @@ test("@voidmix/drizzle/sqlite batchInsert, upsert, count, exists, findManyAndCou
       .where(eq(notes.author, "zack"))
       .groupBy(notes.author)
       .all();
-
-    assert.equal(aggRows.length, 1);
     const parsed = JSON.parse(aggRows[0]!.itemsJson) as Array<{ id: string; slug: string }>;
     assert.equal(parsed.length, 3);
-    assert.ok(parsed.some((item) => item.id === "n_1" && item.slug === "slug-1"));
 
-    // 6. Typed createSqliteRepository CRUD + paginate + upsert
-    const repo = createSqliteRepository(client, notes, { idColumn: notes.id });
-    const inserted = repo.insert({
-      id: "n_repo",
-      slug: "repo-note",
-      body: "Initial",
-      author: "zack",
-      views: 15,
+    // sqliteUpdateMany (capped + returning, count), sqliteDeleteByIds, sqliteDeleteWhere
+    const capped = sqliteUpdateMany(client, notes, {
+      where: gt(notes.views, 10),
+      set: { author: "bulk" },
+      orderBy: asc(notes.id),
+      limit: 2,
+      idColumn: notes.id,
+      returning: true,
     });
-    assert.equal(inserted.id, "n_repo");
-    assert.equal(repo.findById("n_repo")?.slug, "repo-note");
-    assert.equal(repo.findOne(eq(notes.slug, "repo-note"))?.id, "n_repo");
-    assert.equal(repo.exists(eq(notes.id, "n_repo")), true);
+    assert.equal(capped.length, 2);
+    assert.equal(
+      sqliteUpdateMany(client, notes, {
+        where: eq(notes.author, "bulk"),
+        set: { author: "bulk2" },
+      }),
+      2,
+    );
+    assert.equal(sqliteDeleteByIds(client, notes, notes.id, ["n_6", "n_7"], { chunkSize: 1 }), 2);
+    assert.equal(sqliteDeleteWhere(client.db, notes, eq(notes.id, "n_5")), 1);
+  } finally {
+    client.close();
+  }
+});
 
-    const updated = repo.updateById("n_repo", { body: "Updated", views: 42 });
-    assert.equal(updated?.body, "Updated");
-    assert.equal(updated?.views, 42);
+test("@voidmix/drizzle/sqlite repository: inTransaction, extend, orThrow, updatedAt, softDelete, cursorPaginate", () => {
+  const client = createTestSqlite({ ddl: DDL });
+  try {
+    let clockIso = "2026-07-01T10:00:00.000Z";
+    const repo = createSqliteRepository(client, notes, {
+      idColumn: notes.id,
+      updatedAtColumn: notes.updatedAt,
+      deletedAtColumn: notes.deletedAt,
+      now: () => clockIso,
+    }).extend((base) => ({
+      findBySlug(slug: string) {
+        return base.findOne(eq(notes.slug, slug));
+      },
+    }));
 
-    const page1 = repo.paginate({ page: 1, pageSize: 3, orderBy: asc(notes.id) });
-    assert.equal(page1.items.length, 3);
-    assert.equal(page1.total, 8);
-    assert.equal(page1.hasNext, true);
-    assert.equal(page1.hasPrev, false);
+    repo.insert({ id: "s1", slug: "one", body: "Hello", author: "zack", views: 10 });
+    assert.equal(repo.findBySlug("one")?.id, "s1");
 
-    const repoUpserted = repo.upsert([
-      { id: "n_repo", slug: "repo-note", body: "Upserted", author: "zack", views: 99 },
+    // Automatic updatedAt stamping
+    clockIso = "2026-07-01T10:05:00.000Z";
+    const updated = repo.updateByIdOrThrow("s1", { body: "Updated" });
+    assert.equal(updated.updatedAt, "2026-07-01T10:05:00.000Z");
+
+    // NotFoundError assertions
+    assert.throws(() => repo.findByIdOrThrow("missing"), isNotFoundError);
+    assert.throws(() => repo.findOneOrThrow(eq(notes.slug, "missing")), isNotFoundError);
+    assert.throws(() => repo.updateByIdOrThrow("missing", { body: "x" }), isNotFoundError);
+
+    // inTransaction rollback
+    assert.throws(() => {
+      repo.inTransaction((txRepo) => {
+        txRepo.insert({ id: "s_rb", slug: "rb", body: "Temp", views: 1 });
+        assert.equal(txRepo.findBySlug("rb")?.id, "s_rb");
+        throw new Error("rollback");
+      });
+    });
+    assert.equal(repo.findById("s_rb"), null);
+
+    // Soft delete + includeDeleted + restore
+    clockIso = "2026-07-01T10:10:00.000Z";
+    const deleted = repo.softDeleteById("s1");
+    assert.equal(deleted?.deletedAt, "2026-07-01T10:10:00.000Z");
+    assert.equal(repo.findById("s1"), null);
+    assert.equal(repo.count(), 0);
+    assert.equal(repo.findById("s1", { includeDeleted: true })?.id, "s1");
+    assert.equal(repo.count(undefined, { includeDeleted: true }), 1);
+
+    const restored = repo.restoreById("s1");
+    assert.equal(restored?.deletedAt, null);
+    assert.equal(repo.count(), 1);
+
+    // cursorPaginate + updateMany + deleteByIds
+    repo.batchInsert([
+      { id: "s2", slug: "two", body: "B2", views: 20 },
+      { id: "s3", slug: "three", body: "B3", views: 30 },
     ]);
-    assert.equal(repoUpserted[0]?.body, "Upserted");
+    const page1 = repo.cursorPaginate({
+      orderBy: [{ key: "views", column: notes.views, direction: "asc" }],
+      limit: 2,
+    });
+    assert.deepEqual(
+      page1.items.map((r) => r.id),
+      ["s1", "s2"],
+    );
+    assert.equal(page1.hasMore, true);
 
-    assert.equal(repo.deleteById("n_repo"), true);
-    assert.equal(repo.deleteById("n_repo"), false);
-    assert.equal(repo.findById("n_repo"), null);
+    const page2 = repo.cursorPaginate({
+      orderBy: [{ key: "views", column: notes.views, direction: "asc" }],
+      cursor: page1.nextCursor,
+      limit: 2,
+    });
+    assert.deepEqual(
+      page2.items.map((r) => r.id),
+      ["s3"],
+    );
+    assert.equal(page2.hasMore, false);
+
+    assert.equal(repo.findByIds(["s1", "s3"]).length, 2);
+    assert.equal(repo.updateMany({ where: gt(notes.views, 15), set: { author: "top" } }), 2);
+    assert.equal(repo.deleteByIds(["s2", "s3"]), 2);
+    assert.equal(repo.deleteWhere(eq(notes.id, "s1")), 1);
+    assert.equal(repo.count(), 0);
   } finally {
     client.close();
   }

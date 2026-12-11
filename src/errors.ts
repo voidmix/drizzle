@@ -40,6 +40,58 @@ export class VoidmixDbError extends Error {
   }
 }
 
+export class DbNotFoundError extends Error {
+  readonly code = "NOT_FOUND" as const;
+  readonly entity?: string;
+
+  constructor(message = "Record not found", options?: { entity?: string; cause?: unknown }) {
+    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    this.name = "DbNotFoundError";
+    if (options?.entity !== undefined) this.entity = options.entity;
+  }
+}
+
+export function isNotFoundError(error: unknown): error is DbNotFoundError {
+  return error instanceof DbNotFoundError;
+}
+
+function buildNotFoundError(error?: string | (() => Error)): Error {
+  if (typeof error === "function") return error();
+  return new DbNotFoundError(error ?? "Record not found");
+}
+
+/**
+ * Unwraps a nullable value or Promise, throwing `DbNotFoundError` (or a custom error)
+ * when the value is `null` or `undefined`.
+ */
+export function orThrow<T>(
+  value: Promise<T | null | undefined>,
+  error?: string | (() => Error),
+): Promise<T>;
+export function orThrow<T>(value: T | null | undefined, error?: string | (() => Error)): T;
+export function orThrow<T>(
+  value: T | null | undefined | Promise<T | null | undefined>,
+  error?: string | (() => Error),
+): T | Promise<T> {
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    "then" in value &&
+    typeof value.then === "function"
+  ) {
+    return (value as Promise<T | null | undefined>).then((resolved) => {
+      if (resolved === null || resolved === undefined) {
+        throw buildNotFoundError(error);
+      }
+      return resolved;
+    });
+  }
+  if (value === null || value === undefined) {
+    throw buildNotFoundError(error);
+  }
+  return value as T;
+}
+
 interface RawDriverErrorLike {
   code?: unknown;
   errcode?: unknown;
