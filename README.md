@@ -1,6 +1,6 @@
 # @voidmix/drizzle
 
-Type-safe **Drizzle ORM v1** & **Drizzle Kit** DX toolkit for **PostgreSQL (`postgres.js`)** and **Node 24 / Bun built-in SQLite (`node:sqlite`)** — with unified error normalization, typed `DbNotFoundError` / `orThrow`, SQL expression & column helpers, multi-column keyset cursor pagination, safe chunked batch insert/upsert/update/delete, JSON aggregation, extensible transaction-aware repositories (with opt-in `updatedAt` & soft deletes), hot SQLite backups, FTS5 query escaping, and zero-Docker **PGlite / `:memory:`** test fixtures.
+Type-safe **Drizzle ORM v1** & **Drizzle Kit** DX toolkit for **PostgreSQL (`postgres.js`)** and **Node 22+ / Bun built-in SQLite (`node:sqlite`)** — with unified error normalization, typed `DbNotFoundError` / `orThrow`, SQL expression & column helpers, multi-column keyset cursor pagination, safe chunked batch insert/upsert/update/delete, JSON aggregation, extensible transaction-aware repositories (with opt-in `createdAt` / `updatedAt` & soft deletes), hot SQLite backups, FTS5 query escaping, and zero-Docker **PGlite / `:memory:`** test fixtures.
 
 > Pure functions & tree-shakeable ESM (`"sideEffects": false`) — zero prototype monkey-patching.
 

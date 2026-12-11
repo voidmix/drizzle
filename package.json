@@ -99,7 +99,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "0.6.3",
-    "@types/node": "24.10.0",
+    "@types/node": "^22.0.0",
     "drizzle-kit": "1.0.0-rc.6",
     "drizzle-orm": "1.0.0-rc.6",
     "oxfmt": "0.82.0",

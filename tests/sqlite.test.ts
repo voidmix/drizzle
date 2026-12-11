@@ -75,7 +75,7 @@ CREATE TABLE notes (
 CREATE VIRTUAL TABLE notes_fts USING fts5(id UNINDEXED, body);
 `;
 
-test("@voidmix/drizzle/sqlite drives Node 24 node:sqlite + Drizzle v1, WAL, FTS5, transactions, and hot backup()", async () => {
+test("@voidmix/drizzle/sqlite drives built-in node:sqlite + Drizzle v1, WAL, FTS5, transactions, and hot backup()", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "voidmix-drizzle-sqlite-"));
   try {
     const dbPath = path.join(tmpDir, "app.db");
