@@ -17,6 +17,21 @@ export {
   type OffsetPage,
 } from "./pagination.js";
 export { withDbRetry, type DbRetryOptions } from "./retry.js";
+export {
+  caseWhen,
+  chunkArray,
+  coalesce,
+  computeSafeBatchSize,
+  conflictUpdateColumns,
+  lower,
+  omitColumns,
+  pickColumns,
+  upper,
+  whereAll,
+  whereAny,
+  type CaseWhenBranch,
+  type TableColumnsMap,
+} from "./sql.js";
 
 export function firstOrNull<T>(rows: readonly T[]): T | null {
   return rows[0] ?? null;
