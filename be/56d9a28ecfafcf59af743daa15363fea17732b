@@ -1,0 +1,78 @@
+README.md
+  h_f0766e80fd3864 9-24
+package.json
+  h_f0766e80fd3864 4,41-44,46-55,58-67,70-71,74-83
+src/core/retry.ts
+  h_f0766e80fd3864 4,6,8,10,14-17,19-20,23,26-28,34,41-42
+src/core/rows.ts
+  h_f0766e80fd3864 1-15
+src/index.ts
+  h_f0766e80fd3864 11,21-23,63
+src/pg/client.ts
+  h_f0766e80fd3864 1-74
+src/pg/functions.ts
+  h_f0766e80fd3864 1-70
+src/pg/index.ts
+  h_f0766e80fd3864 1-7
+src/pg/queries.ts
+  h_f0766e80fd3864 1-315
+src/pg/query.ts
+  h_f0766e80fd3864 1-33
+src/pg/repository.ts
+  h_f0766e80fd3864 10,16-19,21-36
+src/pg/types.ts
+  h_f0766e80fd3864 1-19
+src/sql/columns.ts
+  h_f0766e80fd3864 1-77
+src/sql/conditions.ts
+  h_f0766e80fd3864 1-23
+src/sql/cursor.ts
+  h_f0766e80fd3864 1-104
+src/sql/expressions.ts
+  h_f0766e80fd3864 1
+src/sql/index.ts
+  h_f0766e80fd3864 1-46
+src/sql/utils.ts
+  h_f0766e80fd3864 1-45
+src/sqlite/client.ts
+  h_f0766e80fd3864 1-161
+src/sqlite/functions.ts
+  h_f0766e80fd3864 1-51
+src/sqlite/index.ts
+  h_f0766e80fd3864 1-8
+src/sqlite/queries.ts
+  h_f0766e80fd3864 1-322
+src/sqlite/query.ts
+  h_f0766e80fd3864 1-31
+src/sqlite/repository.ts
+  h_f0766e80fd3864 9-10,16-19,21-36,45,50,52,58,136,138,315
+src/sqlite/types.ts
+  h_f0766e80fd3864 1-16
+src/testing/index.ts
+  h_f0766e80fd3864 1-2
+src/testing/pg.ts
+  h_f0766e80fd3864 1-3,13,23,26-31,38
+src/testing/sqlite.ts
+  h_f0766e80fd3864 1-23
+tests/exports.test.ts
+  h_f0766e80fd3864 1-105
+tests/kit.test.ts
+  h_f0766e80fd3864 3
+tests/pg.test.ts
+  h_f0766e80fd3864 49-50
+tests/sqlite.test.ts
+  h_f0766e80fd3864 45-46
+tsdown.config.ts
+  h_f0766e80fd3864 6-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "be56d9a28ecfafcf59af743daa15363fea17732b",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
