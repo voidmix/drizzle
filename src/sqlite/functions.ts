@@ -1,6 +1,6 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { LiteralUnion } from "type-fest";
-import { assertSafeSqlType } from "../sql/utils.js";
+import { buildCastExpr } from "../core/_internal.js";
 
 export type SqliteCastType = LiteralUnion<"TEXT" | "INTEGER" | "REAL" | "NUMERIC" | "BLOB", string>;
 
@@ -8,8 +8,7 @@ export type SqliteCastType = LiteralUnion<"TEXT" | "INTEGER" | "REAL" | "NUMERIC
  * Builds a typed SQLite `CAST(expr AS <sqliteType>)` SQL expression.
  */
 export function sqliteCast<T = unknown>(expr: SQLWrapper, sqliteType: SqliteCastType): SQL<T> {
-  const safeType = assertSafeSqlType(sqliteType);
-  return sql<T>`CAST(${expr} AS ${sql.raw(safeType)})`;
+  return buildCastExpr<T>(expr, sqliteType);
 }
 
 /**

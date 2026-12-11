@@ -6,7 +6,6 @@
     "lib": ["ES2022"],
     "types": ["node"],
     "strict": true,
-    "exactOptionalPropertyTypes": false,
     "noUncheckedIndexedAccess": true,
     "noImplicitOverride": true,
     "noFallthroughCasesInSwitch": true,

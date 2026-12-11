@@ -1,24 +1,16 @@
-import {
-  eq,
-  isNotNull,
-  isNull,
-  type InferInsertModel,
-  type InferSelectModel,
-  type SQL,
-} from "drizzle-orm";
+import { eq, type InferInsertModel, type InferSelectModel, type SQL } from "drizzle-orm";
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Simplify } from "type-fest";
-import { DbNotFoundError } from "../core/errors.js";
 import {
-  buildOffsetPage,
-  clampLimit,
-  type CursorPage,
-  type OffsetPage,
-} from "../core/pagination.js";
+  applyRepoExtensions,
+  createRepoHelpers,
+  requireFound,
+  type DialectReadOptions,
+  type DialectRepositoryMethods,
+  type DialectRepositoryOptions,
+} from "../core/_internal.js";
+import { buildOffsetPage } from "../core/pagination.js";
 import { extractAffectedRowCount } from "../core/rows.js";
-import { resolveTableColumnKey } from "../sql/columns.js";
-import { whereAll } from "../sql/conditions.js";
-import type { KeysetColumnSpec } from "../sql/cursor.js";
 import {
   sqliteBatchInsert,
   sqliteCountRows,
@@ -31,35 +23,21 @@ import {
   sqliteFindManyAndCount,
   sqliteUpdateMany,
   sqliteUpsert,
-  type SqliteBatchInsertOptions,
-  type SqliteFindManyOptions,
-  type SqliteUpdateManyBaseOptions,
+  type SqliteDatabaseHandle,
+  type SqliteTransactionClient,
   type SqliteUpsertOptions,
 } from "./queries.js";
-import type { SqliteDatabaseHandle, SqliteTransactionClient } from "./types.js";
 
-export interface SqliteReadOptions {
-  /** Include soft-deleted rows when `deletedAtColumn` is configured (default: false). */
-  includeDeleted?: boolean;
-}
-
-export interface SqliteRepositoryOptions<
+export type SqliteReadOptions = DialectReadOptions;
+export type SqliteRepositoryOptions<
   TTable extends SQLiteTable,
   TIdColumn extends IndexColumn & SQLiteColumn,
-> {
-  idColumn: TIdColumn;
-  idKey?: keyof TTable["_"]["columns"];
-  /** Optional `created_at` column stamped on insert when omitted and auto-excluded from upsert updates. */
-  createdAtColumn?: SQLiteColumn;
-  /** Optional `updated_at` column automatically stamped on insert, update & upsert when omitted. */
-  updatedAtColumn?: SQLiteColumn;
-  /** Optional `deleted_at` column enabling opt-in soft deletes and automatic `IS NULL` filtering. */
-  deletedAtColumn?: SQLiteColumn;
-  /** Clock provider for `createdAtColumn` / `updatedAtColumn` / `deletedAtColumn` (default: `() => new Date().toISOString()`). */
-  now?: () => Date | string | number;
-}
+> = DialectRepositoryOptions<TTable, TIdColumn, SQLiteColumn>;
 
-export interface SqliteRepository<TTable extends SQLiteTable, TId = string> {
+export interface SqliteRepository<
+  TTable extends SQLiteTable,
+  TId = string,
+> extends DialectRepositoryMethods<TTable, TId, SQLiteColumn, IndexColumn, "sync"> {
   readonly client: SqliteTransactionClient;
   readonly db: SqliteDatabaseHandle;
   readonly table: TTable;
@@ -69,80 +47,6 @@ export interface SqliteRepository<TTable extends SQLiteTable, TId = string> {
   extend<TExtra extends Record<string, unknown>>(
     factory: (base: this) => TExtra,
   ): Simplify<this & TExtra>;
-  findById(id: TId, options?: SqliteReadOptions): InferSelectModel<TTable> | null;
-  findByIdOrThrow(
-    id: TId,
-    options?: SqliteReadOptions & { message?: string },
-  ): InferSelectModel<TTable>;
-  findByIds(
-    ids: readonly TId[],
-    options?: SqliteReadOptions & { chunkSize?: number },
-  ): InferSelectModel<TTable>[];
-  findOne(where: SQL, options?: SqliteReadOptions): InferSelectModel<TTable> | null;
-  findOneOrThrow(
-    where: SQL,
-    options?: SqliteReadOptions & { message?: string },
-  ): InferSelectModel<TTable>;
-  findMany(
-    options?: Omit<SqliteFindManyOptions<TTable>, "table"> & SqliteReadOptions,
-  ): InferSelectModel<TTable>[];
-  paginate(options: {
-    page: number;
-    pageSize: number;
-    where?: SQL;
-    orderBy?: SqliteFindManyOptions<TTable>["orderBy"];
-    includeDeleted?: boolean;
-  }): OffsetPage<InferSelectModel<TTable>>;
-  cursorPaginate(options: {
-    orderBy: readonly KeysetColumnSpec[];
-    cursor?: string | null;
-    limit?: number;
-    where?: SQL;
-    includeDeleted?: boolean;
-  }): CursorPage<InferSelectModel<TTable>>;
-  count(where?: SQL, options?: SqliteReadOptions): number;
-  exists(where: SQL, options?: SqliteReadOptions): boolean;
-  existsById(id: TId, options?: SqliteReadOptions): boolean;
-  insert(row: InferInsertModel<TTable>): InferSelectModel<TTable>;
-  batchInsert(
-    rows: readonly InferInsertModel<TTable>[],
-    options?: SqliteBatchInsertOptions,
-  ): { insertedChunks: number; totalRows: number };
-  upsert(
-    rows: readonly InferInsertModel<TTable>[],
-    options: Partial<SqliteUpsertOptions<TTable>> & { returning: false },
-  ): number;
-  upsert(
-    rows: readonly InferInsertModel<TTable>[],
-    options?: Partial<SqliteUpsertOptions<TTable>> & { returning?: true },
-  ): InferSelectModel<TTable>[];
-  upsertOne(
-    row: InferInsertModel<TTable>,
-    options?: Partial<Omit<SqliteUpsertOptions<TTable>, "chunkSize">>,
-  ): InferSelectModel<TTable>;
-  updateById(
-    id: TId,
-    patch: Partial<InferInsertModel<TTable>>,
-    options?: SqliteReadOptions,
-  ): InferSelectModel<TTable> | null;
-  updateByIdOrThrow(
-    id: TId,
-    patch: Partial<InferInsertModel<TTable>>,
-    options?: SqliteReadOptions & { message?: string },
-  ): InferSelectModel<TTable>;
-  updateMany(
-    options: Omit<SqliteUpdateManyBaseOptions<TTable>, "idColumn"> &
-      SqliteReadOptions & { returning: true },
-  ): InferSelectModel<TTable>[];
-  updateMany(
-    options: Omit<SqliteUpdateManyBaseOptions<TTable>, "idColumn"> &
-      SqliteReadOptions & { returning?: false },
-  ): number;
-  deleteById(id: TId): boolean;
-  deleteByIds(ids: readonly TId[], options?: { chunkSize?: number }): number;
-  deleteWhere(where: SQL): number;
-  softDeleteById(id: TId): InferSelectModel<TTable> | null;
-  restoreById(id: TId): InferSelectModel<TTable> | null;
 }
 
 export function createSqliteRepository<
@@ -157,49 +61,12 @@ export function createSqliteRepository<
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
 
-  const idKey = options.idKey ?? resolveTableColumnKey(table, options.idColumn);
-  const createdAtKey = options.createdAtColumn
-    ? resolveTableColumnKey(table, options.createdAtColumn)
-    : undefined;
-  const updatedAtKey = options.updatedAtColumn
-    ? resolveTableColumnKey(table, options.updatedAtColumn)
-    : undefined;
-  const deletedAtKey = options.deletedAtColumn
-    ? resolveTableColumnKey(table, options.deletedAtColumn)
-    : undefined;
-  const getNow = options.now ?? (() => new Date().toISOString());
-
-  const defaultUpsertExclude: (keyof TTable["_"]["columns"])[] = createdAtKey
-    ? [idKey, createdAtKey]
-    : [idKey];
-
-  const applySoftDeleteFilter = (
-    where: SQL | undefined,
-    includeDeleted?: boolean,
-  ): SQL | undefined => {
-    if (!options.deletedAtColumn || includeDeleted) return where;
-    return whereAll(where, isNull(options.deletedAtColumn));
-  };
-
-  const stampInsertTimestamps = (row: Record<string, unknown>): Record<string, unknown> => {
-    let next = row;
-    let nowVal: Date | string | number | undefined;
-    if (createdAtKey && !((createdAtKey as string) in next)) {
-      nowVal = getNow();
-      next = { ...next, [createdAtKey]: nowVal };
-    }
-    if (updatedAtKey && !((updatedAtKey as string) in next)) {
-      next = { ...next, [updatedAtKey]: nowVal ?? getNow() };
-    }
-    return next;
-  };
-
-  const stampUpdatedAt = (patch: Record<string, unknown>): Record<string, unknown> => {
-    if (!updatedAtKey || (updatedAtKey as string) in patch) {
-      return patch;
-    }
-    return { ...patch, [updatedAtKey]: getNow() };
-  };
+  const h = createRepoHelpers(
+    table,
+    options,
+    () => new Date().toISOString(),
+    "createSqliteRepository",
+  );
 
   function buildRepo<TExtra extends Record<string, unknown>>(
     extensions: ReadonlyArray<(base: never) => Record<string, unknown>>,
@@ -217,32 +84,24 @@ export function createSqliteRepository<
           factory as (base: never) => Record<string, unknown>,
         ]) as unknown as typeof this & TNext;
       },
-      findById(id: TId, readOpts?: SqliteReadOptions): TSelect | null {
-        const condition = applySoftDeleteFilter(eq(options.idColumn, id), readOpts?.includeDeleted);
-        const rows = client.db
-          .select()
-          .from(table as SQLiteTable)
-          .where(condition)
-          .limit(1)
-          .all() as unknown as TSelect[];
-        return rows[0] ?? null;
+      findById(id, readOpts) {
+        return base.findOne(eq(options.idColumn, id), readOpts);
       },
-      findByIdOrThrow(id: TId, readOpts?: SqliteReadOptions & { message?: string }): TSelect {
-        const found = base.findById(id, readOpts);
-        if (!found) {
-          throw new DbNotFoundError(readOpts?.message ?? `Record not found for id "${String(id)}"`);
-        }
-        return found;
+      findByIdOrThrow(id, readOpts) {
+        return requireFound(
+          base.findById(id, readOpts),
+          readOpts?.message ?? `Record not found for id "${String(id)}"`,
+        );
       },
-      findByIds(ids: readonly TId[], readOpts?: SqliteReadOptions & { chunkSize?: number }) {
-        const softFilter = applySoftDeleteFilter(undefined, readOpts?.includeDeleted);
+      findByIds(ids, readOpts) {
+        const softFilter = h.applySoftDeleteFilter(undefined, readOpts?.includeDeleted);
         return sqliteFindByIds(client.db, table, options.idColumn, ids, {
           ...(softFilter ? { where: softFilter } : {}),
           ...(readOpts?.chunkSize !== undefined ? { chunkSize: readOpts.chunkSize } : {}),
         });
       },
-      findOne(where: SQL, readOpts?: SqliteReadOptions): TSelect | null {
-        const condition = applySoftDeleteFilter(where, readOpts?.includeDeleted);
+      findOne(where, readOpts) {
+        const condition = h.applySoftDeleteFilter(where, readOpts?.includeDeleted);
         const rows = client.db
           .select()
           .from(table as SQLiteTable)
@@ -251,37 +110,32 @@ export function createSqliteRepository<
           .all() as unknown as TSelect[];
         return rows[0] ?? null;
       },
-      findOneOrThrow(where: SQL, readOpts?: SqliteReadOptions & { message?: string }): TSelect {
-        const found = base.findOne(where, readOpts);
-        if (!found) {
-          throw new DbNotFoundError(readOpts?.message ?? "Record not found");
-        }
-        return found;
+      findOneOrThrow(where, readOpts) {
+        return requireFound(base.findOne(where, readOpts), readOpts?.message ?? "Record not found");
       },
-      findMany(queryOpts = {}): TSelect[] {
+      findMany(queryOpts = {}) {
         const { includeDeleted, where, ...rest } = queryOpts;
-        const effectiveWhere = applySoftDeleteFilter(where, includeDeleted);
+        const effectiveWhere = h.applySoftDeleteFilter(where, includeDeleted);
         return sqliteFindMany(client.db, {
           table,
           ...rest,
           ...(effectiveWhere ? { where: effectiveWhere } : {}),
         });
       },
-      paginate(pageOpts): OffsetPage<TSelect> {
-        const page = Math.max(1, Math.floor(pageOpts.page));
-        const pageSize = clampLimit(pageOpts.pageSize, { defaultLimit: 25, maxLimit: 200 });
-        const effectiveWhere = applySoftDeleteFilter(pageOpts.where, pageOpts.includeDeleted);
+      paginate(pageOpts) {
+        const { page, pageSize, offset } = h.normalizePaginate(pageOpts.page, pageOpts.pageSize);
+        const effectiveWhere = h.applySoftDeleteFilter(pageOpts.where, pageOpts.includeDeleted);
         const { items, total } = sqliteFindManyAndCount(client.db, {
           table,
           ...(effectiveWhere ? { where: effectiveWhere } : {}),
           ...(pageOpts.orderBy ? { orderBy: pageOpts.orderBy } : {}),
           limit: pageSize,
-          offset: (page - 1) * pageSize,
+          offset,
         });
         return buildOffsetPage(items, { page, pageSize, total });
       },
-      cursorPaginate(cursorOpts): CursorPage<TSelect> {
-        const effectiveWhere = applySoftDeleteFilter(cursorOpts.where, cursorOpts.includeDeleted);
+      cursorPaginate(cursorOpts) {
+        const effectiveWhere = h.applySoftDeleteFilter(cursorOpts.where, cursorOpts.includeDeleted);
         return sqliteCursorPaginate(client.db, {
           table,
           orderBy: cursorOpts.orderBy,
@@ -290,70 +144,57 @@ export function createSqliteRepository<
           ...(effectiveWhere ? { where: effectiveWhere } : {}),
         });
       },
-      count(where?: SQL, readOpts?: SqliteReadOptions): number {
+      count(where, readOpts) {
         return sqliteCountRows(
           client.db,
           table,
-          applySoftDeleteFilter(where, readOpts?.includeDeleted),
+          h.applySoftDeleteFilter(where, readOpts?.includeDeleted),
         );
       },
-      exists(where: SQL, readOpts?: SqliteReadOptions): boolean {
-        const condition = applySoftDeleteFilter(where, readOpts?.includeDeleted)!;
-        return sqliteExistsRow(client.db, table, condition);
+      exists(where, readOpts) {
+        return sqliteExistsRow(
+          client.db,
+          table,
+          h.applySoftDeleteFilter(where, readOpts?.includeDeleted)!,
+        );
       },
-      existsById(id: TId, readOpts?: SqliteReadOptions): boolean {
-        const condition = applySoftDeleteFilter(
-          eq(options.idColumn, id),
-          readOpts?.includeDeleted,
-        )!;
-        return sqliteExistsRow(client.db, table, condition);
+      existsById(id, readOpts) {
+        return base.exists(eq(options.idColumn, id), readOpts);
       },
-      insert(row: TInsert): TSelect {
-        const stamped = stampInsertTimestamps(row as Record<string, unknown>);
+      insert(row) {
         const rows = client.db
           .insert(table)
-          .values(stamped as never)
+          .values(h.stampInsert(row as Record<string, unknown>) as never)
           .returning()
           .all() as unknown as TSelect[];
         return rows[0]!;
       },
       batchInsert(rows, batchOpts) {
-        const stampedRows =
-          createdAtKey || updatedAtKey
-            ? rows.map((row) => stampInsertTimestamps(row as Record<string, unknown>) as TInsert)
-            : rows;
-        return sqliteBatchInsert(client, table, stampedRows, batchOpts);
+        return sqliteBatchInsert(client, table, h.stampInsertRows(rows), batchOpts);
       },
       upsert(
         rows: readonly TInsert[],
         upsertOpts: Partial<SqliteUpsertOptions<TTable>> & { returning?: boolean } = {},
       ): never {
-        const stampedRows =
-          createdAtKey || updatedAtKey
-            ? rows.map((row) => stampInsertTimestamps(row as Record<string, unknown>) as TInsert)
-            : rows;
-        return sqliteUpsert(client, table, stampedRows, {
+        return sqliteUpsert(client, table, h.stampInsertRows(rows), {
           target: upsertOpts.target ?? options.idColumn,
-          excludeFromUpdate: upsertOpts.excludeFromUpdate ?? defaultUpsertExclude,
+          excludeFromUpdate: upsertOpts.excludeFromUpdate ?? h.defaultUpsertExclude,
           ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
           ...(upsertOpts.returning === false
             ? { returning: false as const }
             : { returning: true as const }),
         } as never) as never;
       },
-      upsertOne(
-        row: TInsert,
-        upsertOpts: Partial<Omit<SqliteUpsertOptions<TTable>, "chunkSize">> = {},
-      ): TSelect {
-        const rows = base.upsert([row], { ...upsertOpts, returning: true });
-        return rows[0]!;
+      upsertOne(row, upsertOpts = {}) {
+        return base.upsert([row], { ...upsertOpts, returning: true })[0]!;
       },
-      updateById(id: TId, patch: Partial<TInsert>, readOpts?: SqliteReadOptions): TSelect | null {
-        const stamped = stampUpdatedAt(patch as Record<string, unknown>);
-        if (Object.keys(stamped).length === 0) {
-          return base.findById(id, readOpts);
-        }
-        const condition = applySoftDeleteFilter(eq(options.idColumn, id), readOpts?.includeDeleted);
+      updateById(id, patch, readOpts) {
+        const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
+        if (Object.keys(stamped).length === 0) return base.findById(id, readOpts);
+        const condition = h.applySoftDeleteFilter(
+          eq(options.idColumn, id),
+          readOpts?.includeDeleted,
+        );
         const rows = client.db
           .update(table)
           .set(stamped as never)
@@ -362,16 +203,11 @@ export function createSqliteRepository<
           .all() as unknown as TSelect[];
         return rows[0] ?? null;
       },
-      updateByIdOrThrow(
-        id: TId,
-        patch: Partial<TInsert>,
-        readOpts?: SqliteReadOptions & { message?: string },
-      ): TSelect {
-        const updated = base.updateById(id, patch, readOpts);
-        if (!updated) {
-          throw new DbNotFoundError(readOpts?.message ?? `Record not found for id "${String(id)}"`);
-        }
-        return updated;
+      updateByIdOrThrow(id, patch, readOpts) {
+        return requireFound(
+          base.updateById(id, patch, readOpts),
+          readOpts?.message ?? `Record not found for id "${String(id)}"`,
+        );
       },
       updateMany(updateOpts: {
         where: SQL;
@@ -381,70 +217,49 @@ export function createSqliteRepository<
         includeDeleted?: boolean;
         returning?: boolean;
       }): never {
-        const effectiveWhere = applySoftDeleteFilter(updateOpts.where, updateOpts.includeDeleted)!;
-        const stampedSet = stampUpdatedAt(updateOpts.set as Record<string, unknown>);
         return sqliteUpdateMany(client, table, {
-          where: effectiveWhere,
-          set: stampedSet,
+          where: h.applySoftDeleteFilter(updateOpts.where, updateOpts.includeDeleted)!,
+          set: h.stampUpdatedAt(updateOpts.set as Record<string, unknown>),
           idColumn: options.idColumn,
           ...(updateOpts.limit !== undefined ? { limit: updateOpts.limit } : {}),
           ...(updateOpts.orderBy ? { orderBy: updateOpts.orderBy } : {}),
           ...(updateOpts.returning ? { returning: true as const } : { returning: false as const }),
         } as never) as never;
       },
-      deleteById(id: TId): boolean {
-        const count = extractAffectedRowCount(
-          client.db.delete(table).where(eq(options.idColumn, id)).run(),
+      deleteById(id) {
+        return (
+          extractAffectedRowCount(client.db.delete(table).where(eq(options.idColumn, id)).run()) > 0
         );
-        return count > 0;
       },
-      deleteByIds(ids: readonly TId[], delOpts?: { chunkSize?: number }): number {
+      deleteByIds(ids, delOpts) {
         return sqliteDeleteByIds(client, table, options.idColumn, ids, delOpts);
       },
-      deleteWhere(where: SQL): number {
+      deleteWhere(where) {
         return sqliteDeleteWhere(client.db, table, where);
       },
-      softDeleteById(id: TId): TSelect | null {
-        if (!options.deletedAtColumn || !deletedAtKey) {
-          throw new Error(
-            "softDeleteById requires `deletedAtColumn` to be configured on createSqliteRepository.",
-          );
-        }
-        const nowVal = getNow();
-        const patch: Record<string, unknown> = { [deletedAtKey]: nowVal };
-        if (updatedAtKey) patch[updatedAtKey as string] = nowVal;
+      softDeleteById(id) {
+        const { patch, where } = h.buildLifecycleUpdate(id, "softDelete");
         const rows = client.db
           .update(table)
           .set(patch as never)
-          .where(whereAll(eq(options.idColumn, id), isNull(options.deletedAtColumn)))
+          .where(where)
           .returning()
           .all() as unknown as TSelect[];
         return rows[0] ?? null;
       },
-      restoreById(id: TId): TSelect | null {
-        if (!options.deletedAtColumn || !deletedAtKey) {
-          throw new Error(
-            "restoreById requires `deletedAtColumn` to be configured on createSqliteRepository.",
-          );
-        }
-        const patch: Record<string, unknown> = { [deletedAtKey]: null };
-        if (updatedAtKey) patch[updatedAtKey as string] = getNow();
+      restoreById(id) {
+        const { patch, where } = h.buildLifecycleUpdate(id, "restore");
         const rows = client.db
           .update(table)
           .set(patch as never)
-          .where(whereAll(eq(options.idColumn, id), isNotNull(options.deletedAtColumn)))
+          .where(where)
           .returning()
           .all() as unknown as TSelect[];
         return rows[0] ?? null;
       },
     };
 
-    let combined = base as SqliteRepository<TTable, TId> & Record<string, unknown>;
-    for (const ext of extensions) {
-      const extra = ext(combined as never);
-      combined = Object.assign(combined, extra);
-    }
-    return combined as SqliteRepository<TTable, TId> & TExtra;
+    return applyRepoExtensions<SqliteRepository<TTable, TId>, TExtra>(base, extensions);
   }
 
   return buildRepo([]);

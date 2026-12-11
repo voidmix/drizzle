@@ -58,8 +58,7 @@ export function isNotFoundError(error: unknown): error is DbNotFoundError {
 }
 
 function buildNotFoundError(error?: string | (() => Error)): Error {
-  if (typeof error === "function") return error();
-  return new DbNotFoundError(error ?? "Record not found");
+  return typeof error === "function" ? error() : new DbNotFoundError(error ?? "Record not found");
 }
 
 /**
@@ -82,15 +81,11 @@ export function orThrow<T>(
     typeof value.then === "function"
   ) {
     return (value as Promise<T | null | undefined>).then((resolved) => {
-      if (resolved === null || resolved === undefined) {
-        throw buildNotFoundError(error);
-      }
+      if (resolved === null || resolved === undefined) throw buildNotFoundError(error);
       return resolved;
     });
   }
-  if (value === null || value === undefined) {
-    throw buildNotFoundError(error);
-  }
+  if (value === null || value === undefined) throw buildNotFoundError(error);
   return value as T;
 }
 
@@ -105,26 +100,27 @@ interface RawDriverErrorLike {
   cause?: unknown;
 }
 
+function hasDriverCode(obj: RawDriverErrorLike): boolean {
+  return (
+    typeof obj.code === "string" ||
+    typeof obj.errcode === "number" ||
+    typeof obj.errstr === "string"
+  );
+}
+
 function unwrapDriverError(error: unknown): RawDriverErrorLike {
   let current = error;
   for (let depth = 0; depth < 6; depth += 1) {
     if (!current || typeof current !== "object") break;
     const obj = current as RawDriverErrorLike;
-    if (
-      typeof obj.code === "string" ||
-      typeof obj.errcode === "number" ||
-      typeof obj.errstr === "string"
-    ) {
-      if (obj.cause && typeof obj.cause === "object") {
-        const inner = obj.cause as RawDriverErrorLike;
-        if (
-          typeof inner.code === "string" ||
-          typeof inner.errcode === "number" ||
-          typeof inner.errstr === "string"
-        ) {
-          current = inner;
-          continue;
-        }
+    if (hasDriverCode(obj)) {
+      if (
+        obj.cause &&
+        typeof obj.cause === "object" &&
+        hasDriverCode(obj.cause as RawDriverErrorLike)
+      ) {
+        current = obj.cause;
+        continue;
       }
       return obj;
     }
@@ -142,6 +138,52 @@ const PG_CODE_MAP: Readonly<Record<string, { code: DbErrorCode; retryable: boole
   "40001": { code: "SERIALIZATION_FAILURE", retryable: true },
   "40P01": { code: "DEADLOCK", retryable: true },
 };
+
+const PG_CONNECTION_CODES = new Set([
+  "53300",
+  "57P01",
+  "57P03",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+]);
+
+const SQLITE_ERROR_RULES: ReadonlyArray<{
+  code: DbErrorCode;
+  retryable: boolean;
+  patterns: readonly string[];
+}> = [
+  {
+    code: "UNIQUE_VIOLATION",
+    retryable: false,
+    patterns: [
+      "UNIQUE constraint failed",
+      "PRIMARY KEY constraint failed",
+      "SQLITE_CONSTRAINT_UNIQUE",
+      "SQLITE_CONSTRAINT_PRIMARYKEY",
+    ],
+  },
+  {
+    code: "FOREIGN_KEY_VIOLATION",
+    retryable: false,
+    patterns: ["FOREIGN KEY constraint failed", "SQLITE_CONSTRAINT_FOREIGNKEY"],
+  },
+  {
+    code: "NOT_NULL_VIOLATION",
+    retryable: false,
+    patterns: ["NOT NULL constraint failed", "SQLITE_CONSTRAINT_NOTNULL"],
+  },
+  {
+    code: "CHECK_VIOLATION",
+    retryable: false,
+    patterns: ["CHECK constraint failed", "SQLITE_CONSTRAINT_CHECK"],
+  },
+  {
+    code: "BUSY",
+    retryable: true,
+    patterns: ["database is locked", "SQLITE_BUSY", "SQLITE_LOCKED"],
+  },
+];
 
 /**
  * Normalizes PostgreSQL (postgres.js / PGlite) and SQLite (node:sqlite) driver errors,
@@ -190,16 +232,8 @@ export function normalizeDbError(error: unknown): NormalizedDbError {
       cause: error,
     };
   }
-  if (
-    rawCode &&
-    (rawCode.startsWith("08") ||
-      rawCode === "53300" ||
-      rawCode === "57P01" ||
-      rawCode === "57P03" ||
-      rawCode === "ECONNREFUSED" ||
-      rawCode === "ECONNRESET" ||
-      rawCode === "ETIMEDOUT")
-  ) {
+
+  if (rawCode && (rawCode.startsWith("08") || PG_CONNECTION_CODES.has(rawCode))) {
     return {
       code: "CONNECTION_ERROR",
       dialect: "postgresql",
@@ -217,45 +251,14 @@ export function normalizeDbError(error: unknown): NormalizedDbError {
     typeof raw.errcode === "number" ||
     combinedSqlite.includes("SQLITE_")
   ) {
-    let mappedCode: DbErrorCode = "UNKNOWN";
-    let retryable = false;
-
-    if (
-      combinedSqlite.includes("UNIQUE constraint failed") ||
-      combinedSqlite.includes("PRIMARY KEY constraint failed") ||
-      combinedSqlite.includes("SQLITE_CONSTRAINT_UNIQUE") ||
-      combinedSqlite.includes("SQLITE_CONSTRAINT_PRIMARYKEY")
-    ) {
-      mappedCode = "UNIQUE_VIOLATION";
-    } else if (
-      combinedSqlite.includes("FOREIGN KEY constraint failed") ||
-      combinedSqlite.includes("SQLITE_CONSTRAINT_FOREIGNKEY")
-    ) {
-      mappedCode = "FOREIGN_KEY_VIOLATION";
-    } else if (
-      combinedSqlite.includes("NOT NULL constraint failed") ||
-      combinedSqlite.includes("SQLITE_CONSTRAINT_NOTNULL")
-    ) {
-      mappedCode = "NOT_NULL_VIOLATION";
-    } else if (
-      combinedSqlite.includes("CHECK constraint failed") ||
-      combinedSqlite.includes("SQLITE_CONSTRAINT_CHECK")
-    ) {
-      mappedCode = "CHECK_VIOLATION";
-    } else if (
-      combinedSqlite.includes("database is locked") ||
-      combinedSqlite.includes("SQLITE_BUSY") ||
-      combinedSqlite.includes("SQLITE_LOCKED")
-    ) {
-      mappedCode = "BUSY";
-      retryable = true;
-    }
-
+    const matched = SQLITE_ERROR_RULES.find((rule) =>
+      rule.patterns.some((pattern) => combinedSqlite.includes(pattern)),
+    );
     return {
-      code: mappedCode,
+      code: matched?.code ?? "UNKNOWN",
       dialect: "sqlite",
       message,
-      retryable,
+      retryable: matched?.retryable ?? false,
       rawCode:
         errstr || rawCode || (typeof raw.errcode === "number" ? String(raw.errcode) : "SQLITE"),
       cause: error,

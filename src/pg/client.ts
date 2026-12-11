@@ -4,8 +4,8 @@ import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Options, type PostgresType, type Sql } from "postgres";
 import { withDbRetry, type DbRetryOptions } from "../core/retry.js";
+import type { PgDatabaseHandle } from "./queries.js";
 import { createPgRepository, type PgRepository, type PgRepositoryOptions } from "./repository.js";
-import type { PgDatabaseHandle } from "./types.js";
 
 export type PostgresJsTransactionHandle<TRelations extends AnyRelations = EmptyRelations> =
   Parameters<Parameters<PostgresJsDatabase<TRelations>["transaction"]>[0]>[0];
@@ -107,6 +107,12 @@ export async function runPgMigrations<TRelations extends AnyRelations = AnyRelat
   };
 
   const targetDb = db as unknown as PostgresJsDatabase<TRelations>;
+  const executeMigration = async () => {
+    await migrate(targetDb, migrateConfig);
+    if (opts.verifyConnection) {
+      await targetDb.execute(sql`SELECT 1`);
+    }
+  };
 
   if (lockKey && pool) {
     const reserved = await pool.reserve();
@@ -117,10 +123,7 @@ export async function runPgMigrations<TRelations extends AnyRelations = AnyRelat
     try {
       await reserved`SELECT pg_advisory_lock(hashtextextended(CAST(${lockKey} AS text), 0))`;
       lockAcquired = true;
-      await migrate(targetDb, migrateConfig);
-      if (opts.verifyConnection) {
-        await targetDb.execute(sql`SELECT 1`);
-      }
+      await executeMigration();
     } catch (error) {
       hasError = true;
       throw error;
@@ -136,14 +139,9 @@ export async function runPgMigrations<TRelations extends AnyRelations = AnyRelat
         reserved.release();
       }
     }
-    if (!hasError && hasUnlockError) {
-      throw unlockError;
-    }
+    if (!hasError && hasUnlockError) throw unlockError;
   } else {
-    await migrate(targetDb, migrateConfig);
-    if (opts.verifyConnection) {
-      await targetDb.execute(sql`SELECT 1`);
-    }
+    await executeMigration();
   }
 
   return {

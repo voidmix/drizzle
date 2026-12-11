@@ -18,35 +18,20 @@ export interface VoidmixDrizzleKitOptions {
  * Creates a standardized Drizzle Kit v1 configuration for PostgreSQL or SQLite projects.
  */
 export function createDrizzleConfig(options: VoidmixDrizzleKitOptions): Config {
-  const schema = options.schema ?? "./src/schema.ts";
-  const out = options.out ?? "./drizzle";
-  const breakpoints = options.breakpoints ?? true;
-  const verbose = options.verbose ?? true;
-
-  if (options.dialect === "postgresql") {
-    return defineConfig({
-      dialect: "postgresql",
-      schema,
-      out,
-      dbCredentials: {
-        url:
-          options.url ??
-          process.env.DATABASE_URL ??
-          "postgres://postgres:postgres@127.0.0.1:5432/app",
-      },
-      breakpoints,
-      verbose,
-    });
-  }
-
-  return defineConfig({
-    dialect: "sqlite",
-    schema,
-    out,
+  const defaultUrl =
+    options.dialect === "postgresql"
+      ? "postgres://postgres:postgres@127.0.0.1:5432/app"
+      : "./local.db";
+  const base = {
+    schema: options.schema ?? "./src/schema.ts",
+    out: options.out ?? "./drizzle",
     dbCredentials: {
-      url: options.url ?? process.env.DATABASE_URL ?? "./local.db",
+      url: options.url ?? process.env.DATABASE_URL ?? defaultUrl,
     },
-    breakpoints,
-    verbose,
-  });
+    breakpoints: options.breakpoints ?? true,
+    verbose: options.verbose ?? true,
+  };
+  return options.dialect === "postgresql"
+    ? defineConfig({ dialect: "postgresql", ...base })
+    : defineConfig({ dialect: "sqlite", ...base });
 }

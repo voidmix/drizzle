@@ -1,8 +1,8 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import type { LiteralUnion, Simplify } from "type-fest";
-import { escapeLikePattern } from "../sql/expressions.js";
-import { assertSafeSqlType, type InferSqlValue } from "../sql/utils.js";
+import { buildCastExpr, buildIlikeExpr } from "../core/_internal.js";
+import type { InferSqlValue } from "../sql/utils.js";
 
 export type PgCastType = LiteralUnion<
   | "text"
@@ -27,8 +27,7 @@ export type PgCastType = LiteralUnion<
  * Builds a typed PostgreSQL `CAST(expr AS <pgType>)` SQL expression.
  */
 export function pgCast<T = unknown>(expr: SQLWrapper, pgType: PgCastType): SQL<T> {
-  const safeType = assertSafeSqlType(pgType);
-  return sql<T>`CAST(${expr} AS ${sql.raw(safeType)})`;
+  return buildCastExpr<T>(expr, pgType);
 }
 
 /**
@@ -93,21 +92,21 @@ export function pgUuidV7(): SQL<string> {
  * Safe PostgreSQL case-insensitive substring filter (`column ILIKE '%escaped%' ESCAPE '\'`).
  */
 export function pgIContains(column: SQLWrapper, value: string): SQL {
-  return sql`${column} ILIKE ${`%${escapeLikePattern(value)}%`} ESCAPE '\\'`;
+  return buildIlikeExpr(column, value, "contains");
 }
 
 /**
  * Safe PostgreSQL case-insensitive prefix filter (`column ILIKE 'escaped%' ESCAPE '\'`).
  */
 export function pgIStartsWith(column: SQLWrapper, value: string): SQL {
-  return sql`${column} ILIKE ${`${escapeLikePattern(value)}%`} ESCAPE '\\'`;
+  return buildIlikeExpr(column, value, "startsWith");
 }
 
 /**
  * Safe PostgreSQL case-insensitive suffix filter (`column ILIKE '%escaped' ESCAPE '\'`).
  */
 export function pgIEndsWith(column: SQLWrapper, value: string): SQL {
-  return sql`${column} ILIKE ${`%${escapeLikePattern(value)}`} ESCAPE '\\'`;
+  return buildIlikeExpr(column, value, "endsWith");
 }
 
 /**

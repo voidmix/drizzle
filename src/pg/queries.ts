@@ -1,35 +1,63 @@
 import {
-  getTableColumns,
   inArray,
   sql,
+  type AnyRelations,
   type Column,
   type InferInsertModel,
   type InferSelectModel,
   type SQL,
 } from "drizzle-orm";
-import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
+import type {
+  IndexColumn,
+  PgAsyncDatabase,
+  PgAsyncTransaction,
+  PgColumn,
+  PgQueryResultHKT,
+  PgTable,
+} from "drizzle-orm/pg-core";
 import {
-  buildCursorPage,
-  clampLimit,
-  decodeCursor,
-  encodeCursor,
-  type CursorPage,
-} from "../core/pagination.js";
+  finalizeCursorPage,
+  normalizeNonNegativeInt,
+  normalizeOrderBy,
+  prepareBatchChunks,
+  prepareCursorQuery,
+  prepareIdChunks,
+  prepareUpsertPlan,
+  type DialectBatchInsertOptions,
+  type DialectCursorPaginateOptions,
+  type DialectFindManyOptions,
+  type DialectUpdateManyBaseOptions,
+  type DialectUpsertOptions,
+} from "../core/_internal.js";
+import { clampLimit, type CursorPage } from "../core/pagination.js";
 import { extractAffectedRowCount } from "../core/rows.js";
-import { conflictUpdateColumns } from "../sql/columns.js";
-import { whereAll } from "../sql/conditions.js";
-import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
-import { chunkArray, computeSafeBatchSize } from "../sql/utils.js";
-import type { PgExecutor, PgTransactionHandle } from "./types.js";
+import { whereAll } from "../sql/expressions.js";
+
+/** Driver-agnostic Drizzle v1 PostgreSQL database handle (`postgres.js`, PGlite, `pg`, Neon, Bun SQL). */
+export type PgDatabaseHandle<TRelations extends AnyRelations = AnyRelations> = PgAsyncDatabase<
+  PgQueryResultHKT,
+  TRelations
+>;
+
+/** Driver-agnostic Drizzle v1 PostgreSQL transaction handle. */
+export type PgTransactionHandle<TRelations extends AnyRelations = AnyRelations> =
+  PgAsyncTransaction<PgQueryResultHKT, TRelations>;
+
+/** Accepts either a root PostgreSQL database handle or an active transaction handle. */
+export type PgExecutor<TRelations extends AnyRelations = AnyRelations> =
+  | PgDatabaseHandle<TRelations>
+  | PgTransactionHandle<TRelations>;
+
+export type PgFindManyOptions<TTable extends PgTable> = DialectFindManyOptions<TTable, PgColumn>;
+export type PgCursorPaginateOptions<TTable extends PgTable> = DialectCursorPaginateOptions<TTable>;
+export type PgBatchInsertOptions = DialectBatchInsertOptions;
+export type PgUpsertOptions<TTable extends PgTable> = DialectUpsertOptions<TTable, IndexColumn>;
+export type PgUpdateManyBaseOptions<TTable extends PgTable> = DialectUpdateManyBaseOptions<
+  TTable,
+  PgColumn
+>;
 
 const PG_SAFE_BIND_PARAMS = 60_000;
-
-export function normalizePgOrderBy(
-  orderBy?: SQL | PgColumn | readonly (SQL | PgColumn)[],
-): (SQL | PgColumn)[] {
-  if (!orderBy) return [];
-  return Array.isArray(orderBy) ? [...orderBy] : [orderBy as SQL | PgColumn];
-}
 
 export async function pgCountRows<TTable extends PgTable>(
   db: PgExecutor,
@@ -54,31 +82,27 @@ export async function pgExistsRow<TTable extends PgTable>(
   return rows.length > 0;
 }
 
-export interface PgFindManyOptions<TTable extends PgTable> {
-  table: TTable;
-  where?: SQL;
-  orderBy?: SQL | PgColumn | readonly (SQL | PgColumn)[];
-  limit?: number;
-  offset?: number;
+function buildPgSelectQuery<TTable extends PgTable>(
+  db: PgExecutor,
+  options: PgFindManyOptions<TTable>,
+) {
+  const base = db.select().from(options.table as PgTable);
+  const filtered = options.where ? base.where(options.where) : base;
+  const orderList = normalizeOrderBy(options.orderBy);
+  return orderList.length > 0 ? filtered.orderBy(...orderList) : filtered;
 }
 
 export async function pgFindMany<TTable extends PgTable>(
   db: PgExecutor,
   options: PgFindManyOptions<TTable>,
 ): Promise<InferSelectModel<TTable>[]> {
-  const base = db.select().from(options.table as PgTable);
-  const filtered = options.where ? base.where(options.where) : base;
-  const orderList = normalizePgOrderBy(options.orderBy);
-  const ordered = orderList.length > 0 ? filtered.orderBy(...orderList) : filtered;
+  const ordered = buildPgSelectQuery(db, options);
   const limited =
     options.limit !== undefined
       ? ordered.limit(clampLimit(options.limit, { defaultLimit: 50, maxLimit: 10_000 }))
       : ordered;
-  const offset =
-    options.offset !== undefined && Number.isFinite(options.offset)
-      ? Math.max(0, Math.floor(options.offset))
-      : undefined;
-  const finalQuery = offset !== undefined && offset > 0 ? limited.offset(offset) : limited;
+  const offset = normalizeNonNegativeInt(options.offset, 0);
+  const finalQuery = offset > 0 ? limited.offset(offset) : limited;
   return (await finalQuery) as unknown as InferSelectModel<TTable>[];
 }
 
@@ -87,16 +111,13 @@ export async function pgFindManyAndCount<TTable extends PgTable>(
   options: PgFindManyOptions<TTable>,
 ): Promise<{ items: InferSelectModel<TTable>[]; total: number }> {
   const limit = clampLimit(options.limit, { defaultLimit: 50, maxLimit: 500 });
-  const offset = Number.isFinite(options.offset) ? Math.max(0, Math.floor(options.offset!)) : 0;
-
-  const query = db.select().from(options.table as PgTable);
-  const filtered = options.where ? query.where(options.where) : query;
-  const orderList = normalizePgOrderBy(options.orderBy);
-  const ordered = orderList.length > 0 ? filtered.orderBy(...orderList) : filtered;
+  const offset = normalizeNonNegativeInt(options.offset, 0);
+  const ordered = buildPgSelectQuery(db, options);
 
   // Execute sequentially so callers inside single-connection transactions (pg/PGlite) never interleave.
-  const rawItems = await ordered.limit(limit).offset(offset);
-  const items = rawItems as unknown as InferSelectModel<TTable>[];
+  const items = (await ordered
+    .limit(limit)
+    .offset(offset)) as unknown as InferSelectModel<TTable>[];
   const total =
     offset === 0 && items.length < limit
       ? items.length
@@ -113,12 +134,8 @@ export async function pgFindByIds<TTable extends PgTable, TId>(
   options: { where?: SQL; chunkSize?: number } = {},
 ): Promise<InferSelectModel<TTable>[]> {
   if (ids.length === 0) return [];
-  const uniqueIds = [...new Set(ids)];
-  const chunkSize = options.chunkSize ?? PG_SAFE_BIND_PARAMS;
-  const chunks = chunkArray(uniqueIds, chunkSize);
-
   const results: InferSelectModel<TTable>[] = [];
-  for (const chunk of chunks) {
+  for (const chunk of prepareIdChunks(ids, options.chunkSize, PG_SAFE_BIND_PARAMS)) {
     const condition = whereAll(inArray(idColumn, chunk as never[]), options.where);
     const rows = (await db
       .select()
@@ -129,14 +146,6 @@ export async function pgFindByIds<TTable extends PgTable, TId>(
   return results;
 }
 
-export interface PgCursorPaginateOptions<TTable extends PgTable> {
-  table: TTable;
-  orderBy: readonly KeysetColumnSpec[];
-  cursor?: string | null;
-  limit?: number;
-  where?: SQL;
-}
-
 /**
  * Performs multi-column lexicographic keyset cursor pagination on PostgreSQL.
  */
@@ -144,25 +153,13 @@ export async function pgCursorPaginate<TTable extends PgTable>(
   db: PgExecutor,
   options: PgCursorPaginateOptions<TTable>,
 ): Promise<CursorPage<InferSelectModel<TTable>>> {
-  const limit = clampLimit(options.limit, { defaultLimit: 25, maxLimit: 200 });
-  const decoded = decodeCursor(options.cursor);
-  const keyset = buildKeysetCursor(options.orderBy, decoded);
-  const combinedWhere = whereAll(options.where, keyset.where);
-
+  const { limit, where, orderBy } = prepareCursorQuery(options);
   const base = db.select().from(options.table as PgTable);
-  const filtered = combinedWhere ? base.where(combinedWhere) : base;
+  const filtered = where ? base.where(where) : base;
   const rows = (await filtered
-    .orderBy(...keyset.orderBy)
+    .orderBy(...orderBy)
     .limit(limit + 1)) as unknown as InferSelectModel<TTable>[];
-
-  return buildCursorPage(rows, limit, (item) =>
-    encodeCursor(extractKeysetCursor(item as Record<string, unknown>, options.orderBy)),
-  );
-}
-
-export interface PgBatchInsertOptions {
-  chunkSize?: number;
-  onConflictDoNothing?: boolean;
+  return finalizeCursorPage(rows, limit, options.orderBy);
 }
 
 /**
@@ -175,39 +172,23 @@ export async function pgBatchInsert<TTable extends PgTable>(
   rows: readonly InferInsertModel<TTable>[],
   options: PgBatchInsertOptions = {},
 ): Promise<{ insertedChunks: number; totalRows: number }> {
-  if (rows.length === 0) {
-    return { insertedChunks: 0, totalRows: 0 };
-  }
-  const colCount = Object.keys(getTableColumns(table)).length;
-  const chunkSize = options.chunkSize ?? computeSafeBatchSize(colCount, PG_SAFE_BIND_PARAMS);
-  const chunks = chunkArray(rows, chunkSize);
+  if (rows.length === 0) return { insertedChunks: 0, totalRows: 0 };
+  const chunks = prepareBatchChunks(table, rows, options.chunkSize, PG_SAFE_BIND_PARAMS);
 
   const insertChunk = async (exec: PgExecutor, chunk: readonly InferInsertModel<TTable>[]) => {
     const insert = exec.insert(table).values(chunk as never);
-    if (options.onConflictDoNothing) {
-      await insert.onConflictDoNothing();
-    } else {
-      await insert;
-    }
+    await (options.onConflictDoNothing ? insert.onConflictDoNothing() : insert);
   };
 
   if (chunks.length === 1) {
     await insertChunk(db, chunks[0]!);
   } else {
     await db.transaction(async (tx) => {
-      for (const chunk of chunks) {
-        await insertChunk(tx, chunk);
-      }
+      for (const chunk of chunks) await insertChunk(tx, chunk);
     });
   }
 
   return { insertedChunks: chunks.length, totalRows: rows.length };
-}
-
-export interface PgUpsertOptions<TTable extends PgTable> {
-  target: IndexColumn | IndexColumn[];
-  excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[];
-  chunkSize?: number;
 }
 
 /**
@@ -235,11 +216,12 @@ export async function pgUpsert<TTable extends PgTable>(
   const shouldReturn = options.returning !== false;
   if (rows.length === 0) return shouldReturn ? [] : 0;
 
-  const colCount = Object.keys(getTableColumns(table)).length;
-  const chunkSize = options.chunkSize ?? computeSafeBatchSize(colCount, PG_SAFE_BIND_PARAMS);
-  const chunks = chunkArray(rows, chunkSize);
-  const setColumns = conflictUpdateColumns(table, options.excludeFromUpdate ?? []);
-  const hasUpdateColumns = Object.keys(setColumns).length > 0;
+  const { chunks, setColumns, hasUpdateColumns } = prepareUpsertPlan(
+    table,
+    rows,
+    options,
+    PG_SAFE_BIND_PARAMS,
+  );
 
   const execChunk = async (
     exec: PgExecutor,
@@ -247,48 +229,25 @@ export async function pgUpsert<TTable extends PgTable>(
   ): Promise<InferSelectModel<TTable>[] | number> => {
     const baseInsert = exec.insert(table).values(chunk as never);
     const conflictQuery = hasUpdateColumns
-      ? baseInsert.onConflictDoUpdate({
-          target: options.target,
-          set: setColumns as never,
-        })
+      ? baseInsert.onConflictDoUpdate({ target: options.target, set: setColumns as never })
       : baseInsert.onConflictDoNothing({ target: options.target });
-
-    if (shouldReturn) {
-      return (await conflictQuery.returning()) as unknown as InferSelectModel<TTable>[];
-    }
-    return extractAffectedRowCount(await conflictQuery);
+    return shouldReturn
+      ? ((await conflictQuery.returning()) as unknown as InferSelectModel<TTable>[])
+      : extractAffectedRowCount(await conflictQuery);
   };
 
-  if (chunks.length === 1) {
-    return execChunk(db, chunks[0]!);
-  }
+  if (chunks.length === 1) return execChunk(db, chunks[0]!);
 
-  if (shouldReturn) {
-    const returned: InferSelectModel<TTable>[] = [];
-    await db.transaction(async (tx) => {
-      for (const chunk of chunks) {
-        returned.push(...((await execChunk(tx, chunk)) as InferSelectModel<TTable>[]));
-      }
-    });
-    return returned;
-  }
-
+  const returned: InferSelectModel<TTable>[] = [];
   let affected = 0;
   await db.transaction(async (tx) => {
     for (const chunk of chunks) {
-      affected += (await execChunk(tx, chunk)) as number;
+      const res = await execChunk(tx, chunk);
+      if (shouldReturn) returned.push(...(res as InferSelectModel<TTable>[]));
+      else affected += res as number;
     }
   });
-  return affected;
-}
-
-export interface PgUpdateManyBaseOptions<TTable extends PgTable> {
-  where: SQL;
-  set: Partial<InferInsertModel<TTable>> | Record<string, unknown>;
-  /** Optional row cap; requires `idColumn` when specified. */
-  limit?: number;
-  orderBy?: SQL | PgColumn | readonly (SQL | PgColumn)[];
-  idColumn?: PgColumn;
+  return shouldReturn ? returned : affected;
 }
 
 export async function pgUpdateMany<TTable extends PgTable>(
@@ -306,64 +265,39 @@ export async function pgUpdateMany<TTable extends PgTable>(
   table: TTable,
   options: PgUpdateManyBaseOptions<TTable> & { returning?: boolean },
 ): Promise<number | InferSelectModel<TTable>[]> {
-  if (Object.keys(options.set).length === 0) {
-    return options.returning ? [] : 0;
-  }
+  if (Object.keys(options.set).length === 0) return options.returning ? [] : 0;
 
-  if (options.limit !== undefined) {
-    if (!options.idColumn) {
-      throw new Error("pgUpdateMany requires `idColumn` when `limit` is specified.");
-    }
-    const idColumn = options.idColumn;
-    const cap = Number.isFinite(options.limit) ? Math.max(0, Math.floor(options.limit)) : 0;
-    if (cap === 0) {
-      return options.returning ? [] : 0;
-    }
-
-    return db.transaction(async (tx) => {
-      const orderList = normalizePgOrderBy(options.orderBy);
-      const idQuery = tx
-        .select({ id: idColumn })
-        .from(table as PgTable)
-        .where(options.where);
-      const orderedIds = orderList.length > 0 ? idQuery.orderBy(...orderList) : idQuery;
-      const targetRows = await orderedIds.limit(cap);
-      const ids = targetRows.map((r) => r.id);
-      if (ids.length === 0) {
-        return options.returning ? [] : 0;
-      }
-      // Re-verify options.where inside the transaction to prevent TOCTOU updates.
-      const effectiveWhere = whereAll(inArray(idColumn, ids as never[]), options.where)!;
-      if (options.returning) {
-        return (await tx
-          .update(table)
-          .set(options.set as never)
-          .where(effectiveWhere)
-          .returning()) as unknown as InferSelectModel<TTable>[];
-      }
-      return extractAffectedRowCount(
-        await tx
-          .update(table)
-          .set(options.set as never)
-          .where(effectiveWhere),
-      );
-    });
-  }
-
-  if (options.returning) {
-    return (await db
+  const execUpdate = async (exec: PgExecutor, where: SQL) => {
+    const query = exec
       .update(table)
       .set(options.set as never)
-      .where(options.where)
-      .returning()) as unknown as InferSelectModel<TTable>[];
-  }
+      .where(where);
+    return options.returning
+      ? ((await query.returning()) as unknown as InferSelectModel<TTable>[])
+      : extractAffectedRowCount(await query);
+  };
 
-  return extractAffectedRowCount(
-    await db
-      .update(table)
-      .set(options.set as never)
-      .where(options.where),
-  );
+  if (options.limit === undefined) return execUpdate(db, options.where);
+
+  if (!options.idColumn) {
+    throw new Error("pgUpdateMany requires `idColumn` when `limit` is specified.");
+  }
+  const idColumn = options.idColumn;
+  const cap = normalizeNonNegativeInt(options.limit, 0);
+  if (cap === 0) return options.returning ? [] : 0;
+
+  return db.transaction(async (tx) => {
+    const orderList = normalizeOrderBy(options.orderBy);
+    const idQuery = tx
+      .select({ id: idColumn })
+      .from(table as PgTable)
+      .where(options.where);
+    const orderedIds = orderList.length > 0 ? idQuery.orderBy(...orderList) : idQuery;
+    const ids = (await orderedIds.limit(cap)).map((r) => r.id);
+    if (ids.length === 0) return options.returning ? [] : 0;
+    // Re-verify options.where inside the transaction to prevent TOCTOU updates.
+    return execUpdate(tx, whereAll(inArray(idColumn, ids as never[]), options.where)!);
+  });
 }
 
 export async function pgDeleteByIds<TTable extends PgTable, TId>(
@@ -374,24 +308,18 @@ export async function pgDeleteByIds<TTable extends PgTable, TId>(
   options: { where?: SQL; chunkSize?: number } = {},
 ): Promise<number> {
   if (ids.length === 0) return 0;
-  const uniqueIds = [...new Set(ids)];
-  const chunkSize = options.chunkSize ?? PG_SAFE_BIND_PARAMS;
-  const chunks = chunkArray(uniqueIds, chunkSize);
+  const chunks = prepareIdChunks(ids, options.chunkSize, PG_SAFE_BIND_PARAMS);
 
   const deleteChunk = async (exec: PgExecutor, chunk: readonly TId[]) => {
     const condition = whereAll(inArray(idColumn, chunk as never[]), options.where);
     return extractAffectedRowCount(await exec.delete(table).where(condition));
   };
 
-  if (chunks.length === 1) {
-    return deleteChunk(db, chunks[0]!);
-  }
+  if (chunks.length === 1) return deleteChunk(db, chunks[0]!);
 
   let deleted = 0;
   await db.transaction(async (tx) => {
-    for (const chunk of chunks) {
-      deleted += await deleteChunk(tx, chunk);
-    }
+    for (const chunk of chunks) deleted += await deleteChunk(tx, chunk);
   });
   return deleted;
 }
@@ -437,11 +365,7 @@ export async function pgTryWithAdvisoryLock<T>(
     const rows = Array.isArray(res)
       ? (res as Array<{ locked?: unknown }>)
       : ((res as { rows?: Array<{ locked?: unknown }> }).rows ?? []);
-    const locked = Boolean(rows[0]?.locked);
-    if (!locked) {
-      return { acquired: false as const };
-    }
-    const value = await fn(tx);
-    return { acquired: true as const, value };
+    if (!rows[0]?.locked) return { acquired: false as const };
+    return { acquired: true as const, value: await fn(tx) };
   });
 }

@@ -1,8 +1,35 @@
-import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
+import { and, or, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 
 export interface CaseWhenBranch<TResult> {
   when: SQLWrapper;
   value: SQLWrapper | TResult;
+}
+
+function combineConditions(
+  conditions: readonly (SQL | undefined | null | false)[],
+  combinator: (...items: SQL[]) => SQL | undefined,
+): SQL | undefined {
+  const filtered = conditions.filter((c): c is SQL => Boolean(c));
+  if (filtered.length === 0) return undefined;
+  return filtered.length === 1 ? filtered[0] : combinator(...filtered);
+}
+
+/**
+ * Combines defined SQL conditions with `AND`, ignoring `undefined`, `null`, and `false`.
+ */
+export function whereAll(
+  ...conditions: readonly (SQL | undefined | null | false)[]
+): SQL | undefined {
+  return combineConditions(conditions, and);
+}
+
+/**
+ * Combines defined SQL conditions with `OR`, ignoring `undefined`, `null`, and `false`.
+ */
+export function whereAny(
+  ...conditions: readonly (SQL | undefined | null | false)[]
+): SQL | undefined {
+  return combineConditions(conditions, or);
 }
 
 /**
@@ -134,25 +161,36 @@ export function escapeLikePattern(input: string, escapeChar = "\\"): string {
     .replaceAll("_", `${escapeChar}_`);
 }
 
+function buildLike(
+  column: SQLWrapper,
+  value: string,
+  mode: "contains" | "startsWith" | "endsWith",
+): SQL {
+  const escaped = escapeLikePattern(value);
+  const pattern =
+    mode === "contains" ? `%${escaped}%` : mode === "startsWith" ? `${escaped}%` : `%${escaped}`;
+  return sql`${column} LIKE ${pattern} ESCAPE '\\'`;
+}
+
 /**
  * Safe case-sensitive substring filter (`column LIKE '%escaped%' ESCAPE '\'`).
  */
 export function contains(column: SQLWrapper, value: string): SQL {
-  return sql`${column} LIKE ${`%${escapeLikePattern(value)}%`} ESCAPE '\\'`;
+  return buildLike(column, value, "contains");
 }
 
 /**
  * Safe case-sensitive prefix filter (`column LIKE 'escaped%' ESCAPE '\'`).
  */
 export function startsWith(column: SQLWrapper, value: string): SQL {
-  return sql`${column} LIKE ${`${escapeLikePattern(value)}%`} ESCAPE '\\'`;
+  return buildLike(column, value, "startsWith");
 }
 
 /**
  * Safe case-sensitive suffix filter (`column LIKE '%escaped' ESCAPE '\'`).
  */
 export function endsWith(column: SQLWrapper, value: string): SQL {
-  return sql`${column} LIKE ${`%${escapeLikePattern(value)}`} ESCAPE '\\'`;
+  return buildLike(column, value, "endsWith");
 }
 
 /**

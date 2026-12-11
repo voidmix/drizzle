@@ -10,12 +10,12 @@ import type {
   SQLiteColumn,
   SQLiteTable,
 } from "drizzle-orm/sqlite-core";
+import type { SqliteTransactionClient } from "./queries.js";
 import {
   createSqliteRepository,
   type SqliteRepository,
   type SqliteRepositoryOptions,
 } from "./repository.js";
-import type { SqliteTransactionClient } from "./types.js";
 
 export interface SqliteMigrateSyncOptions {
   /** Path to Drizzle Kit v1 migrations directory (`<timestamp>_<name>/migration.sql` subdirectories). */
@@ -149,41 +149,39 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
     ? new DatabaseSync(options.path, { readOnly: true })
     : new DatabaseSync(options.path);
 
+  const fail = (message: string): never => {
+    raw.close();
+    throw new Error(message);
+  };
+
   if (!readOnly) {
     const useWal = !isMemory && (options.wal ?? true);
-    if (useWal) {
-      raw.exec("PRAGMA journal_mode = WAL;");
-    }
-    if (options.foreignKeys ?? true) {
-      raw.exec("PRAGMA foreign_keys = ON;");
-    }
+    if (useWal) raw.exec("PRAGMA journal_mode = WAL;");
+    if (options.foreignKeys ?? true) raw.exec("PRAGMA foreign_keys = ON;");
+
     const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
     if (typeof busyTimeoutMs !== "number" || !Number.isFinite(busyTimeoutMs) || busyTimeoutMs < 0) {
-      raw.close();
-      throw new Error(`Invalid SQLite busyTimeoutMs: ${String(busyTimeoutMs)}`);
+      fail(`Invalid SQLite busyTimeoutMs: ${String(busyTimeoutMs)}`);
     }
-    if (busyTimeoutMs > 0) {
-      raw.exec(`PRAGMA busy_timeout = ${Math.floor(busyTimeoutMs)};`);
-    }
+    if (busyTimeoutMs > 0) raw.exec(`PRAGMA busy_timeout = ${Math.floor(busyTimeoutMs)};`);
+
     const syncMode = options.synchronous ?? (useWal ? "NORMAL" : undefined);
     if (syncMode !== undefined) {
       if (!VALID_SYNCHRONOUS_MODES.has(syncMode)) {
-        raw.close();
-        throw new Error(`Invalid SQLite synchronous PRAGMA mode: "${String(syncMode)}"`);
+        fail(`Invalid SQLite synchronous PRAGMA mode: "${String(syncMode)}"`);
       }
       raw.exec(`PRAGMA synchronous = ${syncMode};`);
     }
-    if (options.tempStoreMemory ?? true) {
-      raw.exec("PRAGMA temp_store = MEMORY;");
-    }
+
+    if (options.tempStoreMemory ?? true) raw.exec("PRAGMA temp_store = MEMORY;");
+
     if (options.cacheSizeKb !== undefined) {
       if (
         typeof options.cacheSizeKb !== "number" ||
         !Number.isFinite(options.cacheSizeKb) ||
         options.cacheSizeKb <= 0
       ) {
-        raw.close();
-        throw new Error(`Invalid SQLite cacheSizeKb: ${String(options.cacheSizeKb)}`);
+        fail(`Invalid SQLite cacheSizeKb: ${String(options.cacheSizeKb)}`);
       }
       raw.exec(`PRAGMA cache_size = -${Math.floor(options.cacheSizeKb)};`);
     }
@@ -287,10 +285,7 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
   };
 
   if (options.migrationsFolder) {
-    if (readOnly) {
-      raw.close();
-      throw new Error("Cannot run migrationsFolder on a readOnly SQLite client");
-    }
+    if (readOnly) fail("Cannot run migrationsFolder on a readOnly SQLite client");
     try {
       client.migrate(options.migrationsFolder);
     } catch (error) {

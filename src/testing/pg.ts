@@ -2,7 +2,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import type { DrizzlePgConfig } from "drizzle-orm/pg-core";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
-import type { PgDatabaseHandle } from "../pg/types.js";
+import type { PgDatabaseHandle } from "../pg/queries.js";
 
 export interface TestPgOptions<TRelations extends AnyRelations = EmptyRelations> {
   /** Optional raw SQL DDL executed immediately on startup. */

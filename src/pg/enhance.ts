@@ -1,6 +1,5 @@
-import type { Column, InferInsertModel, InferSelectModel, SQL } from "drizzle-orm";
 import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
-import type { CursorPage } from "../core/pagination.js";
+import type { DialectEnhancedMethods } from "../core/_internal.js";
 import {
   pgBatchInsert,
   pgCountRows,
@@ -15,16 +14,17 @@ import {
   pgUpdateMany,
   pgUpsert,
   pgWithAdvisoryLock,
-  type PgBatchInsertOptions,
-  type PgCursorPaginateOptions,
-  type PgFindManyOptions,
-  type PgUpdateManyBaseOptions,
-  type PgUpsertOptions,
+  type PgExecutor,
+  type PgTransactionHandle,
 } from "./queries.js";
 import { createPgRepository, type PgRepository, type PgRepositoryOptions } from "./repository.js";
-import type { PgExecutor, PgTransactionHandle } from "./types.js";
 
-export interface EnhancedPgDb<TDb extends PgExecutor = PgExecutor> {
+export interface EnhancedPgDb<TDb extends PgExecutor = PgExecutor> extends DialectEnhancedMethods<
+  PgTable,
+  PgColumn,
+  IndexColumn,
+  "async"
+> {
   /** Untouched native Drizzle PostgreSQL instance (zero Proxy / zero prototype mutation). */
   readonly db: TDb;
   /** Rebinds the helper facade to an active Drizzle transaction handle. */
@@ -34,53 +34,6 @@ export interface EnhancedPgDb<TDb extends PgExecutor = PgExecutor> {
     table: TTable,
     options: PgRepositoryOptions<TTable, TIdColumn>,
   ): PgRepository<TTable, TIdColumn["_"]["data"]>;
-  count<TTable extends PgTable>(table: TTable, where?: SQL): Promise<number>;
-  exists<TTable extends PgTable>(table: TTable, where: SQL): Promise<boolean>;
-  findMany<TTable extends PgTable>(
-    options: PgFindManyOptions<TTable>,
-  ): Promise<InferSelectModel<TTable>[]>;
-  findByIds<TTable extends PgTable, TId>(
-    table: TTable,
-    idColumn: Column,
-    ids: readonly TId[],
-    options?: { where?: SQL; chunkSize?: number },
-  ): Promise<InferSelectModel<TTable>[]>;
-  findManyAndCount<TTable extends PgTable>(
-    options: PgFindManyOptions<TTable>,
-  ): Promise<{ items: InferSelectModel<TTable>[]; total: number }>;
-  cursorPaginate<TTable extends PgTable>(
-    options: PgCursorPaginateOptions<TTable>,
-  ): Promise<CursorPage<InferSelectModel<TTable>>>;
-  batchInsert<TTable extends PgTable>(
-    table: TTable,
-    rows: readonly InferInsertModel<TTable>[],
-    options?: PgBatchInsertOptions,
-  ): Promise<{ insertedChunks: number; totalRows: number }>;
-  upsert<TTable extends PgTable>(
-    table: TTable,
-    rows: readonly InferInsertModel<TTable>[],
-    options: PgUpsertOptions<TTable> & { returning: false },
-  ): Promise<number>;
-  upsert<TTable extends PgTable>(
-    table: TTable,
-    rows: readonly InferInsertModel<TTable>[],
-    options: PgUpsertOptions<TTable> & { returning?: true },
-  ): Promise<InferSelectModel<TTable>[]>;
-  updateMany<TTable extends PgTable>(
-    table: TTable,
-    options: PgUpdateManyBaseOptions<TTable> & { returning: true },
-  ): Promise<InferSelectModel<TTable>[]>;
-  updateMany<TTable extends PgTable>(
-    table: TTable,
-    options: PgUpdateManyBaseOptions<TTable> & { returning?: false },
-  ): Promise<number>;
-  deleteByIds<TTable extends PgTable, TId>(
-    table: TTable,
-    idColumn: Column,
-    ids: readonly TId[],
-    options?: { where?: SQL; chunkSize?: number },
-  ): Promise<number>;
-  deleteWhere<TTable extends PgTable>(table: TTable, where: SQL): Promise<number>;
   withAdvisoryLock<T>(lockKey: string, fn: (tx: PgTransactionHandle) => Promise<T>): Promise<T>;
   tryWithAdvisoryLock<T>(
     lockKey: string,
@@ -95,50 +48,21 @@ export interface EnhancedPgDb<TDb extends PgExecutor = PgExecutor> {
 export function enhancePg<TDb extends PgExecutor>(db: TDb): EnhancedPgDb<TDb> {
   return {
     db,
-    withTx<TTx extends PgExecutor>(tx: TTx) {
-      return enhancePg(tx);
-    },
-    repo(table, options) {
-      return createPgRepository(db, table, options);
-    },
-    count(table, where) {
-      return pgCountRows(db, table, where);
-    },
-    exists(table, where) {
-      return pgExistsRow(db, table, where);
-    },
-    findMany(options) {
-      return pgFindMany(db, options);
-    },
-    findByIds(table, idColumn, ids, options) {
-      return pgFindByIds(db, table, idColumn, ids, options);
-    },
-    findManyAndCount(options) {
-      return pgFindManyAndCount(db, options);
-    },
-    cursorPaginate(options) {
-      return pgCursorPaginate(db, options);
-    },
-    batchInsert(table, rows, options) {
-      return pgBatchInsert(db, table, rows, options);
-    },
-    upsert(table, rows, options) {
-      return pgUpsert(db, table, rows, options as never) as Promise<never>;
-    },
-    updateMany(table, options) {
-      return pgUpdateMany(db, table, options as never) as Promise<never>;
-    },
-    deleteByIds(table, idColumn, ids, options) {
-      return pgDeleteByIds(db, table, idColumn, ids, options);
-    },
-    deleteWhere(table, where) {
-      return pgDeleteWhere(db, table, where);
-    },
-    withAdvisoryLock(lockKey, fn) {
-      return pgWithAdvisoryLock(db, lockKey, fn);
-    },
-    tryWithAdvisoryLock(lockKey, fn) {
-      return pgTryWithAdvisoryLock(db, lockKey, fn);
-    },
+    withTx: (tx) => enhancePg(tx),
+    repo: (table, options) => createPgRepository(db, table, options),
+    count: (table, where) => pgCountRows(db, table, where),
+    exists: (table, where) => pgExistsRow(db, table, where),
+    findMany: (options) => pgFindMany(db, options),
+    findByIds: (table, idColumn, ids, options) => pgFindByIds(db, table, idColumn, ids, options),
+    findManyAndCount: (options) => pgFindManyAndCount(db, options),
+    cursorPaginate: (options) => pgCursorPaginate(db, options),
+    batchInsert: (table, rows, options) => pgBatchInsert(db, table, rows, options),
+    upsert: (table, rows, options) => pgUpsert(db, table, rows, options as never) as Promise<never>,
+    updateMany: (table, options) => pgUpdateMany(db, table, options as never) as Promise<never>,
+    deleteByIds: (table, idColumn, ids, options) =>
+      pgDeleteByIds(db, table, idColumn, ids, options),
+    deleteWhere: (table, where) => pgDeleteWhere(db, table, where),
+    withAdvisoryLock: (lockKey, fn) => pgWithAdvisoryLock(db, lockKey, fn),
+    tryWithAdvisoryLock: (lockKey, fn) => pgTryWithAdvisoryLock(db, lockKey, fn),
   };
 }
