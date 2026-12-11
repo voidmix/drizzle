@@ -1,0 +1,16 @@
+bun.lock
+  h_f0766e80fd3864 15,114-115,186-187,194-197,202-203,212-213
+package.json
+  h_f0766e80fd3864 96-97,109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "19e727f18e2337f41d950892fc8e2405ec1ccc12",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
