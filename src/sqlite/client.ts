@@ -17,6 +17,31 @@ import {
 } from "./repository.js";
 import type { SqliteTransactionClient } from "./types.js";
 
+export interface SqliteMigrateSyncOptions {
+  /** Path to Drizzle Kit v1 migrations directory (`<timestamp>_<name>/migration.sql` subdirectories). */
+  migrationsFolder: string;
+  /** Custom migrations tracking table name (default: `"__drizzle_migrations"`). */
+  migrationsTable?: string;
+  /** Run `PRAGMA integrity_check;` after migrations complete (default: `false`). */
+  verifyIntegrity?: boolean;
+}
+
+export interface SqliteMigrateOptions extends SqliteMigrateSyncOptions {
+  /**
+   * Automatically create a consistent single-file hot backup before applying migrations (file-backed DBs only).
+   * Pass a custom destination path, or `true` to write `<dbPath>.pre-migrate-<timestamp>.bak`.
+   */
+  backupBeforeMigrate?: boolean | string;
+}
+
+export interface SqliteMigrateResult {
+  ok: true;
+  migrationsFolder: string;
+  durationMs: number;
+  backupPath?: string;
+  integrityOk?: boolean;
+}
+
 export interface CreateSqliteClientOptions<TRelations extends AnyRelations = EmptyRelations> {
   /** Path to SQLite database file, or `:memory:` for ephemeral in-memory databases. */
   path: string;
@@ -36,6 +61,8 @@ export interface CreateSqliteClientOptions<TRelations extends AnyRelations = Emp
   dirMode?: number;
   /** Open read-only (default: false). */
   readOnly?: boolean;
+  /** Optional Drizzle Kit migrations folder to apply automatically on startup (non-readOnly DBs). */
+  migrationsFolder?: string;
   /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
   relations?: TRelations;
   /** Optional Drizzle query logger. */
@@ -62,8 +89,8 @@ export interface SqliteClient<
     table: TTable,
     options: SqliteRepositoryOptions<TTable, TIdColumn>,
   ): SqliteRepository<TTable, TIdColumn["_"]["data"]>;
-  /** Runs synchronous Drizzle Kit SQL migrations from the given folder. */
-  migrate(migrationsFolder: string): void;
+  /** Runs synchronous Drizzle Kit SQL migrations (accepts folder path string or `SqliteMigrateSyncOptions`). */
+  migrate(folderOrOptions: string | SqliteMigrateSyncOptions): SqliteMigrateResult;
   /** Online consistent hot backup producing a portable single-file SQLite snapshot. */
   backupTo(destinationPath: string): Promise<number>;
   /** Executes `PRAGMA integrity_check;`. */
@@ -73,6 +100,37 @@ export interface SqliteClient<
 }
 
 const VALID_SYNCHRONOUS_MODES = new Set(["OFF", "NORMAL", "FULL", "EXTRA"]);
+
+/**
+ * Async SQLite migration runner with optional pre-migration hot backup and post-migration integrity check.
+ */
+export async function runSqliteMigrations<TRelations extends AnyRelations = EmptyRelations>(
+  client: SqliteClient<TRelations>,
+  folderOrOptions: string | SqliteMigrateOptions,
+): Promise<SqliteMigrateResult> {
+  const opts: SqliteMigrateOptions =
+    typeof folderOrOptions === "string" ? { migrationsFolder: folderOrOptions } : folderOrOptions;
+
+  let backupPath: string | undefined;
+  if (opts.backupBeforeMigrate && client.path !== ":memory:") {
+    backupPath =
+      typeof opts.backupBeforeMigrate === "string"
+        ? opts.backupBeforeMigrate
+        : `${client.path}.pre-migrate-${Date.now()}.bak`;
+    await client.backupTo(backupPath);
+  }
+
+  const res = client.migrate({
+    migrationsFolder: opts.migrationsFolder,
+    ...(opts.migrationsTable !== undefined ? { migrationsTable: opts.migrationsTable } : {}),
+    ...(opts.verifyIntegrity !== undefined ? { verifyIntegrity: opts.verifyIntegrity } : {}),
+  });
+
+  return {
+    ...res,
+    ...(backupPath !== undefined ? { backupPath } : {}),
+  };
+}
 
 export function createSqliteClient<TRelations extends AnyRelations = EmptyRelations>(
   options: CreateSqliteClientOptions<TRelations>,
@@ -146,8 +204,30 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
     repo(table, repoOptions) {
       return createSqliteRepository(client, table, repoOptions);
     },
-    migrate(migrationsFolder: string) {
-      migrate(db, { migrationsFolder });
+    migrate(folderOrOptions: string | SqliteMigrateSyncOptions): SqliteMigrateResult {
+      const opts: SqliteMigrateSyncOptions =
+        typeof folderOrOptions === "string"
+          ? { migrationsFolder: folderOrOptions }
+          : folderOrOptions;
+      const started = performance.now();
+      migrate(db, {
+        migrationsFolder: opts.migrationsFolder,
+        ...(opts.migrationsTable !== undefined ? { migrationsTable: opts.migrationsTable } : {}),
+      });
+      let integrityOk: boolean | undefined;
+      if (opts.verifyIntegrity) {
+        const check = client.verifyIntegrity();
+        integrityOk = check.ok;
+        if (!check.ok) {
+          throw new Error(`SQLite integrity check failed after migration: ${check.result}`);
+        }
+      }
+      return {
+        ok: true,
+        migrationsFolder: opts.migrationsFolder,
+        durationMs: Number((performance.now() - started).toFixed(2)),
+        ...(integrityOk !== undefined ? { integrityOk } : {}),
+      };
     },
     transaction<T>(fn: () => T): T {
       if (txDepth > 0) {
@@ -205,6 +285,19 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
       raw.close();
     },
   };
+
+  if (options.migrationsFolder) {
+    if (readOnly) {
+      raw.close();
+      throw new Error("Cannot run migrationsFolder on a readOnly SQLite client");
+    }
+    try {
+      client.migrate(options.migrationsFolder);
+    } catch (error) {
+      raw.close();
+      throw error;
+    }
+  }
 
   return client;
 }

@@ -15,10 +15,10 @@ Type-safe **Drizzle ORM v1** & **Drizzle Kit** DX toolkit for **PostgreSQL** and
 | `@voidmix/drizzle/sql`            | `drizzle-orm` only                          | Pure SQL expressions (`caseWhen`, `coalesce`, `nullif`, `escapeLikePattern`, `contains`, `startsWith`, `endsWith`, `increment`, `decrement`, string/math/timestamp/literal/nest), `omitColumns`, `pickColumns`, `conflictUpdateColumns`, `buildKeysetCursor`, `resolveOrderBy`, `toSql`, `whereAll`, `whereAny`                                                                                                                                                        |
 | `@voidmix/drizzle/cache`          | **none** (zero runtime imports)             | Request-scoped N+1 batching (`createBatchLoader`, `createByIdLoader`) and explicit opt-in caching (`CacheStore`, `createMemoryCache` LRU+TTL+tags, `cachedQuery` with singleflight & tx `bypass`, `invalidateTags`, `createNamespacedCache`)                                                                                                                                                                                                                           |
 | `@voidmix/drizzle/pg/query`       | `drizzle-orm` only                          | **Driver-agnostic PostgreSQL** facade (`enhancePg`), functions (`pgCast`, `pgConcat`, `pgIContains`, `pgIStartsWith`, `pgIEndsWith`, `pgJsonbContains`, `pgJsonbHasKey`, `pgRowToJson`, `pgJsonObject`, `pgJsonAgg`, `pgJsonbAgg`, `pgUuidV7`), bulk queries & advisory locks (`pgWithAdvisoryLock`, `pgTryWithAdvisoryLock`), and `createPgRepository` — works with `postgres.js`, PGlite, `pg`, Neon, Hyperdrive, or Bun SQL with **no `postgres` install required** |
-| `@voidmix/drizzle/pg/client`      | `drizzle-orm`, `postgres`                   | `createPgClient` (`postgres.js` pool + `.repo()` + Drizzle v1 `relations` / `logger` / `drizzleConfig` passthrough, `migrate()`, `healthCheck()`, retryable `transaction()`, graceful `close()`)                                                                                                                                                                                                                                                                       |
+| `@voidmix/drizzle/pg/client`      | `drizzle-orm`, `postgres`                   | `createPgClient` (`postgres.js` pool + `.repo()` + Drizzle v1 `relations` / `logger` / `drizzleConfig` passthrough, advisory-locked `migrate()`, `healthCheck()`, retryable `transaction()`, graceful `close()`) + `runPgMigrations`                                                                                                                                                                                                                                   |
 | `@voidmix/drizzle/pg`             | `drizzle-orm`, `postgres`                   | Convenience barrel re-exporting both `./pg/query` and `./pg/client`                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `@voidmix/drizzle/sqlite/query`   | `drizzle-orm` only                          | **Driver-agnostic SQLite** facade (`enhanceSqlite`), functions (`sqliteCast`, `sqliteConcat`, `sqliteInstr`, `sqliteJsonObject`, `sqliteJsonAgg`), sync bulk queries, and `createSqliteRepository` — zero `node:sqlite` or `node:fs` import                                                                                                                                                                                                                            |
-| `@voidmix/drizzle/sqlite/client`  | `drizzle-orm`, built-in `node:sqlite`       | `createSqliteClient` (`.repo()`, auto WAL / `foreign_keys` / `busy_timeout` / `temp_store = MEMORY` / optional `cacheSizeKb`, nested savepoint `transaction()`, Drizzle v1 `relations` passthrough, portable single-file `backupTo()`, `verifyIntegrity()`), `formatFtsMatchQuery`                                                                                                                                                                                     |
+| `@voidmix/drizzle/sqlite/client`  | `drizzle-orm`, built-in `node:sqlite`       | `createSqliteClient` (`.repo()`, optional startup `migrationsFolder`, auto WAL / `foreign_keys` / `busy_timeout` / `temp_store = MEMORY` / optional `cacheSizeKb`, nested savepoint `transaction()`, Drizzle v1 `relations` passthrough, portable single-file `backupTo()`, `verifyIntegrity()`), `runSqliteMigrations` (with `backupBeforeMigrate`), `formatFtsMatchQuery`                                                                                            |
 | `@voidmix/drizzle/sqlite`         | `drizzle-orm`, built-in `node:sqlite`       | Convenience barrel re-exporting both `./sqlite/query` and `./sqlite/client`                                                                                                                                                                                                                                                                                                                                                                                            |
 | `@voidmix/drizzle/kit`            | `drizzle-kit`                               | Standardized `createDrizzleConfig()` (`postgresql` \| `sqlite` only)                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `@voidmix/drizzle/testing/pg`     | lazy `@electric-sql/pglite`                 | Zero-Docker `createTestPg()` with `relations` support (dynamically imports PGlite; never imports `node:sqlite`)                                                                                                                                                                                                                                                                                                                                                        |
@@ -220,15 +220,39 @@ const safeFts = formatFtsMatchQuery("user-input: foo", { prefix: true });
 sqlite.close();
 ```
 
-### 5. Drizzle Kit (`@voidmix/drizzle/kit`)
+### 5. Migrations & Drizzle Kit (`@voidmix/drizzle/kit`, `/pg`, `/sqlite`)
 
 ```ts
+// drizzle.config.ts
 import { createDrizzleConfig } from "@voidmix/drizzle/kit";
 
 export default createDrizzleConfig({
   dialect: "postgresql", // or "sqlite"
   schema: "./src/schema.ts",
   out: "./drizzle",
+});
+```
+
+```ts
+// PostgreSQL: advisory-locked migrations (safe for single-instance startup OR multi-replica deploys)
+import { runPgMigrations } from "@voidmix/drizzle/pg";
+
+await pg.migrate({
+  migrationsFolder: "./drizzle",
+  advisoryLock: true, // default: true (or pass a custom lock key string)
+  verifyConnection: true,
+});
+// Or standalone (also works with PGlite / Neon / node-postgres handles):
+await runPgMigrations(pg.db, { migrationsFolder: "./drizzle" }, pg.sql);
+
+// SQLite: auto-migrate on open, or hot-backup before migrating
+import { createSqliteClient, runSqliteMigrations } from "@voidmix/drizzle/sqlite";
+
+const sqlite = createSqliteClient({ path: "./data/app.db", migrationsFolder: "./drizzle" });
+await runSqliteMigrations(sqlite, {
+  migrationsFolder: "./drizzle",
+  backupBeforeMigrate: true, // writes `<dbPath>.pre-migrate-<ts>.bak` before DDL
+  verifyIntegrity: true,
 });
 ```
 
