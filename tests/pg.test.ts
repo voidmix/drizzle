@@ -1,35 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { asc, defineRelations, eq, gt, sql } from "drizzle-orm";
+import { asc, defineRelations, eq, gt } from "drizzle-orm";
 import { integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import {
-  abs,
   caseWhen,
-  ceil,
   coalesce,
-  concatWithSeparator,
   contains,
-  currentDate,
   decrement,
   endsWith,
-  floor,
   increment,
   isDbErrorCode,
   isNotFoundError,
-  length,
-  lower,
-  mod,
-  nest,
   normalizeDbError,
-  nullif,
   omitColumns,
-  power,
-  round,
-  sqrt,
   startsWith,
-  substring,
   toSql,
-  trim,
   whereAll,
   whereAny,
 } from "../src/index.js";
@@ -38,7 +23,6 @@ import {
   enhancePg,
   pgBatchInsert,
   pgCast,
-  pgConcat,
   pgCountRows,
   pgCursorPaginate,
   pgDeleteByIds,
@@ -54,7 +38,6 @@ import {
   pgJsonbContains,
   pgJsonbHasKey,
   pgJsonObject,
-  pgRowToJson,
   pgTryWithAdvisoryLock,
   pgUpdateMany,
   pgUpsert,
@@ -269,25 +252,9 @@ test("@voidmix/drizzle/pg batch, upsert, keyset cursor, updateMany, deleteByIds,
     const exprQuery = pg.db
       .select({
         ...omitColumns(accounts, ["secret"]),
-        trimmedLower: lower(trim(accounts.email)),
-        sub: substring(accounts.name, 1, 4),
-        nameLen: length(accounts.name),
-        ws: concatWithSeparator(":", accounts.id, accounts.name),
-        concat: pgConcat(accounts.id, "-", accounts.name),
         castScore: pgCast<string>(accounts.score, "text"),
-        nulled: nullif(accounts.nickname, "zack"),
-        absVal: abs(sql`-42`),
-        ceilVal: ceil(sql`2.1`),
-        floorVal: floor(sql`2.9`),
-        roundVal: round(sql`2.567`, 1),
-        modVal: mod(accounts.score, 10),
-        powVal: power(sql`2`, 3),
-        sqrtVal: sqrt(sql`16`),
-        today: currentDate(),
-        nested: nest<number>(sql`1 + 2`),
         display: coalesce(accounts.nickname, accounts.name),
         tier: caseWhen([{ when: gt(accounts.score, 75), value: "gold" }], "standard"),
-        rawJson: pgRowToJson(accounts),
       })
       .from(accounts)
       .where(whereAny(eq(accounts.id, "acc_1"), eq(accounts.id, "acc_2")))
@@ -300,22 +267,9 @@ test("@voidmix/drizzle/pg batch, upsert, keyset cursor, updateMany, deleteByIds,
     const projected = await exprQuery;
     assert.equal(projected.length, 2);
     assert.equal("secret" in projected[0]!, false);
-    assert.equal(projected[0]?.trimmedLower, "user1@voidmix.com");
-    assert.equal(projected[0]?.sub, "User");
-    assert.equal(projected[0]?.ws, "acc_1:User One Updated");
-    assert.equal(projected[0]?.concat, "acc_1-User One Updated");
     assert.equal(projected[0]?.castScore, "99");
-    assert.equal(projected[0]?.nulled, null);
-    assert.equal(Number(projected[0]?.absVal), 42);
-    assert.equal(Number(projected[0]?.ceilVal), 3);
-    assert.equal(Number(projected[0]?.floorVal), 2);
-    assert.equal(Number(projected[0]?.roundVal), 2.6);
-    assert.equal(Number(projected[0]?.modVal), 9);
-    assert.equal(Number(projected[0]?.powVal), 8);
-    assert.equal(Number(projected[0]?.sqrtVal), 4);
-    assert.equal(Number(projected[0]?.nested), 3);
+    assert.equal(projected[0]?.display, "zack");
     assert.equal(projected[0]?.tier, "gold");
-    assert.equal((projected[0]!.rawJson as Record<string, unknown>).id, "acc_1");
 
     // pgJsonObject + pgJsonAgg + pgJsonbAgg
     await pgBatchInsert(pg.db, projects, [

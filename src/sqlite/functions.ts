@@ -12,22 +12,6 @@ export function sqliteCast<T = unknown>(expr: SQLWrapper, sqliteType: SqliteCast
 }
 
 /**
- * Builds a typed SQLite string concatenation expression using `||`.
- */
-export function sqliteConcat(...exprs: readonly (SQLWrapper | string)[]): SQL<string> {
-  if (exprs.length === 0) return sql<string>`''`;
-  const parts = exprs.map((e) => sql`${e}`);
-  return sql<string>`(${sql.join(parts, sql` || `)})`;
-}
-
-/**
- * Builds a typed SQLite `INSTR(str, substr)` SQL expression (1-based index, 0 if not found).
- */
-export function sqliteInstr(str: SQLWrapper, substr: SQLWrapper | string): SQL<number> {
-  return sql<number>`INSTR(${str}, ${substr})`.mapWith(Number);
-}
-
-/**
  * Builds a typed SQLite `json_object(...)` SQL expression.
  */
 export function sqliteJsonObject<TShape extends Record<string, SQLWrapper>>(

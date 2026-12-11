@@ -14,7 +14,7 @@ import {
 import { conflictUpdateColumns, resolveTableColumnKey } from "../sql/columns.js";
 import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
 import { escapeLikePattern, whereAll } from "../sql/expressions.js";
-import { assertSafeSqlType, chunkArray, computeSafeBatchSize } from "../sql/utils.js";
+import { chunkArray, computeSafeBatchSize } from "../sql/utils.js";
 import { DbNotFoundError } from "./errors.js";
 import {
   buildCursorPage,
@@ -288,6 +288,57 @@ export function prepareUpsertPlan<TTable extends Table, TRow>(
   return { chunks, setColumns, hasUpdateColumns: Object.keys(setColumns).length > 0 };
 }
 
+const SAFE_SQL_TYPE_RE =
+  /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)?(?:\s+[a-zA-Z_][a-zA-Z0-9_]*){0,4}(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?(?:\[\])*$/;
+
+const FORBIDDEN_TYPE_KEYWORDS = new Set([
+  "select",
+  "union",
+  "from",
+  "where",
+  "or",
+  "and",
+  "drop",
+  "alter",
+  "insert",
+  "update",
+  "delete",
+  "exec",
+  "execute",
+  "create",
+  "grant",
+  "revoke",
+  "into",
+  "join",
+  "having",
+  "limit",
+  "offset",
+  "returning",
+  "case",
+  "when",
+  "then",
+  "else",
+  "end",
+]);
+
+function assertSafeSqlType(typeName: string): string {
+  const trimmed = typeName.trim();
+  if (!trimmed || !SAFE_SQL_TYPE_RE.test(trimmed)) {
+    throw new Error(`Invalid SQL cast type: "${typeName}"`);
+  }
+  const baseWords = trimmed
+    .replace(/\([^)]*\)/g, "")
+    .replace(/\[\]/g, "")
+    .split(/[\s.]+/)
+    .filter(Boolean);
+  for (const word of baseWords) {
+    if (FORBIDDEN_TYPE_KEYWORDS.has(word.toLowerCase())) {
+      throw new Error(`Invalid SQL cast type keyword "${word}" in "${typeName}"`);
+    }
+  }
+  return trimmed;
+}
+
 export function buildCastExpr<T = unknown>(expr: SQLWrapper, rawType: string): SQL<T> {
   const safeType = assertSafeSqlType(rawType);
   return sql<T>`CAST(${expr} AS ${sql.raw(safeType)})`;
@@ -381,14 +432,103 @@ export function createRepoHelpers<TTable extends Table>(
     return { patch, where };
   };
 
+  const buildFindByIdsOpts = (readOpts?: DialectReadOptions & { chunkSize?: number }) => {
+    const softFilter = applySoftDeleteFilter(undefined, readOpts?.includeDeleted);
+    return {
+      ...(softFilter ? { where: softFilter } : {}),
+      ...(readOpts?.chunkSize !== undefined ? { chunkSize: readOpts.chunkSize } : {}),
+    };
+  };
+
+  const buildFindManyOpts = <TQuery extends { where?: SQL; includeDeleted?: boolean }>(
+    queryOpts: TQuery,
+  ) => {
+    const { includeDeleted, where, ...rest } = queryOpts;
+    const effectiveWhere = applySoftDeleteFilter(where, includeDeleted);
+    return { table, ...rest, ...(effectiveWhere ? { where: effectiveWhere } : {}) };
+  };
+
+  const buildPaginateOpts = <TOrder>(pageOpts: {
+    page: number;
+    pageSize: number;
+    where?: SQL;
+    orderBy?: TOrder;
+    includeDeleted?: boolean;
+  }) => {
+    const { page, pageSize, offset } = normalizePaginate(pageOpts.page, pageOpts.pageSize);
+    const effectiveWhere = applySoftDeleteFilter(pageOpts.where, pageOpts.includeDeleted);
+    return {
+      page,
+      pageSize,
+      queryOpts: {
+        table,
+        ...(effectiveWhere ? { where: effectiveWhere } : {}),
+        ...(pageOpts.orderBy ? { orderBy: pageOpts.orderBy } : {}),
+        limit: pageSize,
+        offset,
+      },
+    };
+  };
+
+  const buildCursorOpts = (cursorOpts: {
+    orderBy: readonly KeysetColumnSpec[];
+    cursor?: string | null;
+    limit?: number;
+    where?: SQL;
+    includeDeleted?: boolean;
+  }) => {
+    const effectiveWhere = applySoftDeleteFilter(cursorOpts.where, cursorOpts.includeDeleted);
+    return {
+      table,
+      orderBy: cursorOpts.orderBy,
+      ...(cursorOpts.cursor !== undefined ? { cursor: cursorOpts.cursor } : {}),
+      ...(cursorOpts.limit !== undefined ? { limit: cursorOpts.limit } : {}),
+      ...(effectiveWhere ? { where: effectiveWhere } : {}),
+    };
+  };
+
+  const buildUpsertOpts = (upsertOpts: {
+    target?: unknown;
+    excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[];
+    chunkSize?: number;
+    returning?: boolean;
+  }) => ({
+    target: upsertOpts.target ?? options.idColumn,
+    excludeFromUpdate: upsertOpts.excludeFromUpdate ?? defaultUpsertExclude,
+    ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
+    ...(upsertOpts.returning === false
+      ? { returning: false as const }
+      : { returning: true as const }),
+  });
+
+  const buildUpdateManyOpts = (updateOpts: {
+    where: SQL;
+    set: Record<string, unknown>;
+    limit?: number;
+    orderBy?: unknown;
+    includeDeleted?: boolean;
+    returning?: boolean;
+  }) => ({
+    where: applySoftDeleteFilter(updateOpts.where, updateOpts.includeDeleted)!,
+    set: stampUpdatedAt(updateOpts.set),
+    idColumn: options.idColumn,
+    ...(updateOpts.limit !== undefined ? { limit: updateOpts.limit } : {}),
+    ...(updateOpts.orderBy ? { orderBy: updateOpts.orderBy } : {}),
+    ...(updateOpts.returning ? { returning: true as const } : { returning: false as const }),
+  });
+
   return {
-    defaultUpsertExclude,
     applySoftDeleteFilter,
     stampInsert,
     stampInsertRows,
     stampUpdatedAt,
     buildLifecycleUpdate,
-    normalizePaginate,
+    buildFindByIdsOpts,
+    buildFindManyOpts,
+    buildPaginateOpts,
+    buildCursorOpts,
+    buildUpsertOpts,
+    buildUpdateManyOpts,
   };
 }
 

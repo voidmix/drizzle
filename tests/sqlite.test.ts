@@ -3,10 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { asc, defineRelations, eq, gt, sql } from "drizzle-orm";
+import { asc, defineRelations, eq, gt } from "drizzle-orm";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import {
-  abs,
   caseWhen,
   coalesce,
   contains,
@@ -15,16 +14,9 @@ import {
   increment,
   isDbErrorCode,
   isNotFoundError,
-  length,
-  nest,
-  nullif,
   omitColumns,
-  round,
   startsWith,
-  substring,
   toSql,
-  trim,
-  upper,
   whereAll,
   whereAny,
 } from "../src/index.js";
@@ -35,7 +27,6 @@ import {
   formatFtsMatchQuery,
   sqliteBatchInsert,
   sqliteCast,
-  sqliteConcat,
   sqliteCountRows,
   sqliteCursorPaginate,
   sqliteDeleteByIds,
@@ -43,7 +34,6 @@ import {
   sqliteExistsRow,
   sqliteFindByIds,
   sqliteFindManyAndCount,
-  sqliteInstr,
   sqliteJsonAgg,
   sqliteJsonObject,
   sqliteUpdateMany,
@@ -220,17 +210,7 @@ test("@voidmix/drizzle/sqlite batch, upsert, cursorPaginate, updateMany, deleteB
     const exprQuery = client.db
       .select({
         ...omitColumns(notes, ["body"]),
-        upperSlug: upper(notes.slug),
-        trimmedBody: trim(notes.body),
-        subSlug: substring(notes.slug, 1, 4),
-        slugLen: length(notes.slug),
-        concatLabel: sqliteConcat(notes.id, ":", notes.slug),
         castViews: sqliteCast<string>(notes.views, "TEXT"),
-        dashPos: sqliteInstr(notes.slug, "-"),
-        nulledAuthor: nullif(notes.author, "zack"),
-        absVal: abs(sql`-7`),
-        roundVal: round(sql`3.1415`, 2),
-        nested: nest<number>(sql`2 + 3`),
         authorLabel: coalesce(notes.author, "anonymous"),
         popularity: caseWhen([{ when: gt(notes.views, 80), value: "hot" }], "normal"),
       })
@@ -242,17 +222,8 @@ test("@voidmix/drizzle/sqlite batch, upsert, cursorPaginate, updateMany, deleteB
     const projected = exprQuery.all();
     assert.equal(projected.length, 2);
     assert.equal("body" in projected[0]!, false);
-    assert.equal(projected[0]?.upperSlug, "SLUG-1");
-    assert.equal(projected[0]?.trimmedBody, "Body 1 Updated");
-    assert.equal(projected[0]?.subSlug, "slug");
-    assert.equal(projected[0]?.slugLen, 6);
-    assert.equal(projected[0]?.concatLabel, "n_1:slug-1");
     assert.equal(projected[0]?.castViews, "100");
-    assert.equal(projected[0]?.dashPos, 5);
-    assert.equal(projected[0]?.nulledAuthor, null);
-    assert.equal(projected[0]?.absVal, 7);
-    assert.equal(projected[0]?.roundVal, 3.14);
-    assert.equal(Number(projected[0]?.nested), 5);
+    assert.equal(projected[0]?.authorLabel, "zack");
     assert.equal(projected[0]?.popularity, "hot");
 
     // sqliteJsonObject + sqliteJsonAgg

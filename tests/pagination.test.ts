@@ -1,13 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  assertSingleRow,
   buildCursorPage,
   buildOffsetPage,
   clampLimit,
   decodeCursor,
   encodeCursor,
-  firstOrNull,
 } from "../src/index.js";
 
 test("cursor and offset pagination helpers handle limits, encoding, and boundaries", () => {
@@ -38,9 +36,4 @@ test("cursor and offset pagination helpers handle limits, encoding, and boundari
   assert.equal(offset.totalPages, 3);
   assert.equal(offset.hasPrev, true);
   assert.equal(offset.hasNext, true);
-
-  assert.equal(firstOrNull([]), null);
-  assert.equal(firstOrNull([42]), 42);
-  assert.equal(assertSingleRow(["only"]), "only");
-  assert.throws(() => assertSingleRow([]), /Expected exactly one row/);
 });

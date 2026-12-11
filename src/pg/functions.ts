@@ -1,5 +1,4 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
-import type { PgTable } from "drizzle-orm/pg-core";
 import type { LiteralUnion, Simplify } from "type-fest";
 import { buildCastExpr, buildIlikeExpr } from "../core/_internal.js";
 import type { InferSqlValue } from "../sql/utils.js";
@@ -28,24 +27,6 @@ export type PgCastType = LiteralUnion<
  */
 export function pgCast<T = unknown>(expr: SQLWrapper, pgType: PgCastType): SQL<T> {
   return buildCastExpr<T>(expr, pgType);
-}
-
-/**
- * Builds a typed PostgreSQL `CONCAT(...)` SQL expression (NULL-safe, casts string literals to `text`).
- */
-export function pgConcat(...exprs: readonly (SQLWrapper | string)[]): SQL<string> {
-  if (exprs.length === 0) return sql<string>`''`;
-  const parts = exprs.map((e) => (typeof e === "string" ? sql`CAST(${e} AS text)` : sql`${e}`));
-  return sql<string>`CONCAT(${sql.join(parts, sql`, `)})`;
-}
-
-/**
- * Builds a typed PostgreSQL `row_to_json(tableOrExpr)` SQL expression.
- */
-export function pgRowToJson<T = Record<string, unknown>>(
-  tableOrExpr: PgTable | SQLWrapper,
-): SQL<T> {
-  return sql<T>`row_to_json(${tableOrExpr})`;
 }
 
 /**
@@ -79,13 +60,6 @@ export function pgJsonAgg<TItem>(expr: SQL<TItem>): SQL<TItem[]> {
  */
 export function pgJsonbAgg<TItem>(expr: SQL<TItem>): SQL<TItem[]> {
   return sql<TItem[]>`coalesce(jsonb_agg(${expr}), '[]'::jsonb)`;
-}
-
-/**
- * PostgreSQL 18 native `uuidv7()` SQL expression.
- */
-export function pgUuidV7(): SQL<string> {
-  return sql<string>`uuidv7()`;
 }
 
 /**

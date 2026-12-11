@@ -7,7 +7,6 @@ import {
   isRetryableDbError,
   normalizeDbError,
   orThrow,
-  VoidmixDbError,
   withDbRetry,
 } from "../src/index.js";
 
@@ -41,9 +40,6 @@ test("normalizeDbError unwraps Drizzle cause chains for PostgreSQL and SQLite co
   assert.equal(normalizeDbError(sqliteBusy).code, "BUSY");
   assert.equal(normalizeDbError(sqliteBusy).dialect, "sqlite");
   assert.equal(isRetryableDbError(sqliteBusy), true);
-
-  const custom = new VoidmixDbError(pgNorm);
-  assert.equal(normalizeDbError(custom).code, "UNIQUE_VIOLATION");
 });
 
 test("withDbRetry retries transient DB errors and immediately throws non-retryable errors", async () => {

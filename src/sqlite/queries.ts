@@ -28,8 +28,8 @@ import {
   type DialectUpsertOptions,
 } from "../core/_internal.js";
 import { clampLimit, type CursorPage } from "../core/pagination.js";
-import { extractAffectedRowCount } from "../core/rows.js";
 import { whereAll } from "../sql/expressions.js";
+import { extractAffectedRowCount } from "../sql/utils.js";
 
 /** Driver-agnostic synchronous Drizzle v1 SQLite database handle (`node:sqlite`, `bun:sqlite`, etc.). */
 export type SqliteDatabaseHandle<TRelations extends AnyRelations = AnyRelations> =

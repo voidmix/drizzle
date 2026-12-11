@@ -10,7 +10,7 @@ import {
   type DialectRepositoryOptions,
 } from "../core/_internal.js";
 import { buildOffsetPage } from "../core/pagination.js";
-import { extractAffectedRowCount } from "../core/rows.js";
+import { extractAffectedRowCount } from "../sql/utils.js";
 import {
   sqliteBatchInsert,
   sqliteCountRows,
@@ -93,13 +93,8 @@ export function createSqliteRepository<
           readOpts?.message ?? `Record not found for id "${String(id)}"`,
         );
       },
-      findByIds(ids, readOpts) {
-        const softFilter = h.applySoftDeleteFilter(undefined, readOpts?.includeDeleted);
-        return sqliteFindByIds(client.db, table, options.idColumn, ids, {
-          ...(softFilter ? { where: softFilter } : {}),
-          ...(readOpts?.chunkSize !== undefined ? { chunkSize: readOpts.chunkSize } : {}),
-        });
-      },
+      findByIds: (ids, readOpts) =>
+        sqliteFindByIds(client.db, table, options.idColumn, ids, h.buildFindByIdsOpts(readOpts)),
       findOne(where, readOpts) {
         const condition = h.applySoftDeleteFilter(where, readOpts?.includeDeleted);
         const rows = client.db
@@ -110,57 +105,25 @@ export function createSqliteRepository<
           .all() as unknown as TSelect[];
         return rows[0] ?? null;
       },
-      findOneOrThrow(where, readOpts) {
-        return requireFound(base.findOne(where, readOpts), readOpts?.message ?? "Record not found");
-      },
-      findMany(queryOpts = {}) {
-        const { includeDeleted, where, ...rest } = queryOpts;
-        const effectiveWhere = h.applySoftDeleteFilter(where, includeDeleted);
-        return sqliteFindMany(client.db, {
-          table,
-          ...rest,
-          ...(effectiveWhere ? { where: effectiveWhere } : {}),
-        });
-      },
+      findOneOrThrow: (where, readOpts) =>
+        requireFound(base.findOne(where, readOpts), readOpts?.message ?? "Record not found"),
+      findMany: (queryOpts = {}) => sqliteFindMany(client.db, h.buildFindManyOpts(queryOpts)),
       paginate(pageOpts) {
-        const { page, pageSize, offset } = h.normalizePaginate(pageOpts.page, pageOpts.pageSize);
-        const effectiveWhere = h.applySoftDeleteFilter(pageOpts.where, pageOpts.includeDeleted);
-        const { items, total } = sqliteFindManyAndCount(client.db, {
-          table,
-          ...(effectiveWhere ? { where: effectiveWhere } : {}),
-          ...(pageOpts.orderBy ? { orderBy: pageOpts.orderBy } : {}),
-          limit: pageSize,
-          offset,
-        });
+        const { page, pageSize, queryOpts } = h.buildPaginateOpts(pageOpts);
+        const { items, total } = sqliteFindManyAndCount(client.db, queryOpts);
         return buildOffsetPage(items, { page, pageSize, total });
       },
-      cursorPaginate(cursorOpts) {
-        const effectiveWhere = h.applySoftDeleteFilter(cursorOpts.where, cursorOpts.includeDeleted);
-        return sqliteCursorPaginate(client.db, {
-          table,
-          orderBy: cursorOpts.orderBy,
-          ...(cursorOpts.cursor !== undefined ? { cursor: cursorOpts.cursor } : {}),
-          ...(cursorOpts.limit !== undefined ? { limit: cursorOpts.limit } : {}),
-          ...(effectiveWhere ? { where: effectiveWhere } : {}),
-        });
-      },
-      count(where, readOpts) {
-        return sqliteCountRows(
-          client.db,
-          table,
-          h.applySoftDeleteFilter(where, readOpts?.includeDeleted),
-        );
-      },
-      exists(where, readOpts) {
-        return sqliteExistsRow(
+      cursorPaginate: (cursorOpts) =>
+        sqliteCursorPaginate(client.db, h.buildCursorOpts(cursorOpts)),
+      count: (where, readOpts) =>
+        sqliteCountRows(client.db, table, h.applySoftDeleteFilter(where, readOpts?.includeDeleted)),
+      exists: (where, readOpts) =>
+        sqliteExistsRow(
           client.db,
           table,
           h.applySoftDeleteFilter(where, readOpts?.includeDeleted)!,
-        );
-      },
-      existsById(id, readOpts) {
-        return base.exists(eq(options.idColumn, id), readOpts);
-      },
+        ),
+      existsById: (id, readOpts) => base.exists(eq(options.idColumn, id), readOpts),
       insert(row) {
         const rows = client.db
           .insert(table)
@@ -169,25 +132,21 @@ export function createSqliteRepository<
           .all() as unknown as TSelect[];
         return rows[0]!;
       },
-      batchInsert(rows, batchOpts) {
-        return sqliteBatchInsert(client, table, h.stampInsertRows(rows), batchOpts);
-      },
+      batchInsert: (rows, batchOpts) =>
+        sqliteBatchInsert(client, table, h.stampInsertRows(rows), batchOpts),
       upsert(
         rows: readonly TInsert[],
         upsertOpts: Partial<SqliteUpsertOptions<TTable>> & { returning?: boolean } = {},
       ): never {
-        return sqliteUpsert(client, table, h.stampInsertRows(rows), {
-          target: upsertOpts.target ?? options.idColumn,
-          excludeFromUpdate: upsertOpts.excludeFromUpdate ?? h.defaultUpsertExclude,
-          ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
-          ...(upsertOpts.returning === false
-            ? { returning: false as const }
-            : { returning: true as const }),
-        } as never) as never;
+        return sqliteUpsert(
+          client,
+          table,
+          h.stampInsertRows(rows),
+          h.buildUpsertOpts(upsertOpts) as never,
+        ) as never;
       },
-      upsertOne(row, upsertOpts = {}) {
-        return base.upsert([row], { ...upsertOpts, returning: true })[0]!;
-      },
+      upsertOne: (row, upsertOpts = {}) =>
+        base.upsert([row], { ...upsertOpts, returning: true })[0]!,
       updateById(id, patch, readOpts) {
         const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
         if (Object.keys(stamped).length === 0) return base.findById(id, readOpts);
@@ -203,12 +162,11 @@ export function createSqliteRepository<
           .all() as unknown as TSelect[];
         return rows[0] ?? null;
       },
-      updateByIdOrThrow(id, patch, readOpts) {
-        return requireFound(
+      updateByIdOrThrow: (id, patch, readOpts) =>
+        requireFound(
           base.updateById(id, patch, readOpts),
           readOpts?.message ?? `Record not found for id "${String(id)}"`,
-        );
-      },
+        ),
       updateMany(updateOpts: {
         where: SQL;
         set: Partial<TInsert> | Record<string, unknown>;
@@ -217,14 +175,11 @@ export function createSqliteRepository<
         includeDeleted?: boolean;
         returning?: boolean;
       }): never {
-        return sqliteUpdateMany(client, table, {
-          where: h.applySoftDeleteFilter(updateOpts.where, updateOpts.includeDeleted)!,
-          set: h.stampUpdatedAt(updateOpts.set as Record<string, unknown>),
-          idColumn: options.idColumn,
-          ...(updateOpts.limit !== undefined ? { limit: updateOpts.limit } : {}),
-          ...(updateOpts.orderBy ? { orderBy: updateOpts.orderBy } : {}),
-          ...(updateOpts.returning ? { returning: true as const } : { returning: false as const }),
-        } as never) as never;
+        return sqliteUpdateMany(
+          client,
+          table,
+          h.buildUpdateManyOpts(updateOpts as never) as never,
+        ) as never;
       },
       deleteById(id) {
         return (

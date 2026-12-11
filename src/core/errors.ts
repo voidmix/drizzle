@@ -22,26 +22,6 @@ export interface NormalizedDbError {
   cause: unknown;
 }
 
-export class VoidmixDbError extends Error {
-  readonly code: DbErrorCode;
-  readonly dialect: NormalizedDbError["dialect"];
-  readonly constraint?: string;
-  readonly detail?: string;
-  readonly retryable: boolean;
-  readonly rawCode?: string;
-
-  constructor(normalized: NormalizedDbError) {
-    super(normalized.message, { cause: normalized.cause });
-    this.name = "VoidmixDbError";
-    this.code = normalized.code;
-    this.dialect = normalized.dialect;
-    if (normalized.constraint !== undefined) this.constraint = normalized.constraint;
-    if (normalized.detail !== undefined) this.detail = normalized.detail;
-    this.retryable = normalized.retryable;
-    if (normalized.rawCode !== undefined) this.rawCode = normalized.rawCode;
-  }
-}
-
 export class DbNotFoundError extends Error {
   readonly code = "NOT_FOUND" as const;
   readonly entity?: string;
@@ -190,19 +170,6 @@ const SQLITE_ERROR_RULES: ReadonlyArray<{
  * unwrapping Drizzle's `DrizzleQueryError` cause chain automatically.
  */
 export function normalizeDbError(error: unknown): NormalizedDbError {
-  if (error instanceof VoidmixDbError) {
-    return {
-      code: error.code,
-      dialect: error.dialect,
-      message: error.message,
-      ...(error.constraint ? { constraint: error.constraint } : {}),
-      ...(error.detail ? { detail: error.detail } : {}),
-      retryable: error.retryable,
-      ...(error.rawCode ? { rawCode: error.rawCode } : {}),
-      cause: error.cause ?? error,
-    };
-  }
-
   const raw = unwrapDriverError(error);
   const message =
     typeof raw.message === "string"

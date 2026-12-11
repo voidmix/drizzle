@@ -10,7 +10,7 @@ import {
   type DialectRepositoryOptions,
 } from "../core/_internal.js";
 import { buildOffsetPage } from "../core/pagination.js";
-import { extractAffectedRowCount } from "../core/rows.js";
+import { extractAffectedRowCount } from "../sql/utils.js";
 import {
   pgBatchInsert,
   pgCountRows,
@@ -86,13 +86,8 @@ export function createPgRepository<
           readOpts?.message ?? `Record not found for id "${String(id)}"`,
         );
       },
-      findByIds(ids, readOpts) {
-        const softFilter = h.applySoftDeleteFilter(undefined, readOpts?.includeDeleted);
-        return pgFindByIds(executor, table, options.idColumn, ids, {
-          ...(softFilter ? { where: softFilter } : {}),
-          ...(readOpts?.chunkSize !== undefined ? { chunkSize: readOpts.chunkSize } : {}),
-        });
-      },
+      findByIds: (ids, readOpts) =>
+        pgFindByIds(executor, table, options.idColumn, ids, h.buildFindByIdsOpts(readOpts)),
       async findOne(where, readOpts) {
         const condition = h.applySoftDeleteFilter(where, readOpts?.includeDeleted);
         const rows = (await executor
@@ -108,54 +103,18 @@ export function createPgRepository<
           readOpts?.message ?? "Record not found",
         );
       },
-      findMany(queryOpts = {}) {
-        const { includeDeleted, where, ...rest } = queryOpts;
-        const effectiveWhere = h.applySoftDeleteFilter(where, includeDeleted);
-        return pgFindMany(executor, {
-          table,
-          ...rest,
-          ...(effectiveWhere ? { where: effectiveWhere } : {}),
-        });
-      },
+      findMany: (queryOpts = {}) => pgFindMany(executor, h.buildFindManyOpts(queryOpts)),
       async paginate(pageOpts) {
-        const { page, pageSize, offset } = h.normalizePaginate(pageOpts.page, pageOpts.pageSize);
-        const effectiveWhere = h.applySoftDeleteFilter(pageOpts.where, pageOpts.includeDeleted);
-        const { items, total } = await pgFindManyAndCount(executor, {
-          table,
-          ...(effectiveWhere ? { where: effectiveWhere } : {}),
-          ...(pageOpts.orderBy ? { orderBy: pageOpts.orderBy } : {}),
-          limit: pageSize,
-          offset,
-        });
+        const { page, pageSize, queryOpts } = h.buildPaginateOpts(pageOpts);
+        const { items, total } = await pgFindManyAndCount(executor, queryOpts);
         return buildOffsetPage(items, { page, pageSize, total });
       },
-      cursorPaginate(cursorOpts) {
-        const effectiveWhere = h.applySoftDeleteFilter(cursorOpts.where, cursorOpts.includeDeleted);
-        return pgCursorPaginate(executor, {
-          table,
-          orderBy: cursorOpts.orderBy,
-          ...(cursorOpts.cursor !== undefined ? { cursor: cursorOpts.cursor } : {}),
-          ...(cursorOpts.limit !== undefined ? { limit: cursorOpts.limit } : {}),
-          ...(effectiveWhere ? { where: effectiveWhere } : {}),
-        });
-      },
-      count(where, readOpts) {
-        return pgCountRows(
-          executor,
-          table,
-          h.applySoftDeleteFilter(where, readOpts?.includeDeleted),
-        );
-      },
-      exists(where, readOpts) {
-        return pgExistsRow(
-          executor,
-          table,
-          h.applySoftDeleteFilter(where, readOpts?.includeDeleted)!,
-        );
-      },
-      existsById(id, readOpts) {
-        return base.exists(eq(options.idColumn, id), readOpts);
-      },
+      cursorPaginate: (cursorOpts) => pgCursorPaginate(executor, h.buildCursorOpts(cursorOpts)),
+      count: (where, readOpts) =>
+        pgCountRows(executor, table, h.applySoftDeleteFilter(where, readOpts?.includeDeleted)),
+      exists: (where, readOpts) =>
+        pgExistsRow(executor, table, h.applySoftDeleteFilter(where, readOpts?.includeDeleted)!),
+      existsById: (id, readOpts) => base.exists(eq(options.idColumn, id), readOpts),
       async insert(row) {
         const rows = (await executor
           .insert(table)
@@ -163,21 +122,18 @@ export function createPgRepository<
           .returning()) as unknown as TSelect[];
         return rows[0]!;
       },
-      batchInsert(rows, batchOpts) {
-        return pgBatchInsert(executor, table, h.stampInsertRows(rows), batchOpts);
-      },
+      batchInsert: (rows, batchOpts) =>
+        pgBatchInsert(executor, table, h.stampInsertRows(rows), batchOpts),
       upsert(
         rows: readonly TInsert[],
         upsertOpts: Partial<PgUpsertOptions<TTable>> & { returning?: boolean } = {},
       ): Promise<never> {
-        return pgUpsert(executor, table, h.stampInsertRows(rows), {
-          target: upsertOpts.target ?? options.idColumn,
-          excludeFromUpdate: upsertOpts.excludeFromUpdate ?? h.defaultUpsertExclude,
-          ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
-          ...(upsertOpts.returning === false
-            ? { returning: false as const }
-            : { returning: true as const }),
-        } as never) as Promise<never>;
+        return pgUpsert(
+          executor,
+          table,
+          h.stampInsertRows(rows),
+          h.buildUpsertOpts(upsertOpts) as never,
+        ) as Promise<never>;
       },
       async upsertOne(row, upsertOpts = {}) {
         const rows = await base.upsert([row], { ...upsertOpts, returning: true });
@@ -211,14 +167,11 @@ export function createPgRepository<
         includeDeleted?: boolean;
         returning?: boolean;
       }): Promise<never> {
-        return pgUpdateMany(executor, table, {
-          where: h.applySoftDeleteFilter(updateOpts.where, updateOpts.includeDeleted)!,
-          set: h.stampUpdatedAt(updateOpts.set as Record<string, unknown>),
-          idColumn: options.idColumn,
-          ...(updateOpts.limit !== undefined ? { limit: updateOpts.limit } : {}),
-          ...(updateOpts.orderBy ? { orderBy: updateOpts.orderBy } : {}),
-          ...(updateOpts.returning ? { returning: true as const } : { returning: false as const }),
-        } as never) as Promise<never>;
+        return pgUpdateMany(
+          executor,
+          table,
+          h.buildUpdateManyOpts(updateOpts as never) as never,
+        ) as Promise<never>;
       },
       async deleteById(id) {
         return (

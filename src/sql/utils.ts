@@ -28,60 +28,29 @@ export function toSql(query: SqlCompilable): CompiledSql {
   return query.toSQL();
 }
 
-const SAFE_SQL_TYPE_RE =
-  /^[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)?(?:\s+[a-zA-Z_][a-zA-Z0-9_]*){0,4}(?:\(\s*\d+(?:\s*,\s*\d+)?\s*\))?(?:\[\])*$/;
-
-const FORBIDDEN_TYPE_KEYWORDS = new Set([
-  "select",
-  "union",
-  "from",
-  "where",
-  "or",
-  "and",
-  "drop",
-  "alter",
-  "insert",
-  "update",
-  "delete",
-  "exec",
-  "execute",
-  "create",
-  "grant",
-  "revoke",
-  "into",
-  "join",
-  "having",
-  "limit",
-  "offset",
-  "returning",
-  "case",
-  "when",
-  "then",
-  "else",
-  "end",
-]);
-
 /**
- * Validates that a SQL type name (for `CAST(expr AS <type>)`) contains strictly safe SQL type syntax
- * (e.g. `text`, `varchar(255)`, `numeric(10, 2)`, `timestamp without time zone`, `text[]`, `public.my_enum`)
- * and rejects SQL injection fragments or clause keywords.
+ * Extracts the driver-native affected row count from Drizzle `UPDATE` / `DELETE` results
+ * without requiring a `RETURNING` clause (`node:sqlite` `changes`, `postgres.js` `count`,
+ * `PGlite` `affectedRows`, and `node-postgres` `rowCount`).
  */
-export function assertSafeSqlType(typeName: string): string {
-  const trimmed = typeName.trim();
-  if (!trimmed || !SAFE_SQL_TYPE_RE.test(trimmed)) {
-    throw new Error(`Invalid SQL cast type: "${typeName}"`);
-  }
-  const baseWords = trimmed
-    .replace(/\([^)]*\)/g, "")
-    .replace(/\[\]/g, "")
-    .split(/[\s.]+/)
-    .filter(Boolean);
-  for (const word of baseWords) {
-    if (FORBIDDEN_TYPE_KEYWORDS.has(word.toLowerCase())) {
-      throw new Error(`Invalid SQL cast type keyword "${word}" in "${typeName}"`);
+export function extractAffectedRowCount(result: unknown): number {
+  if (result === null || result === undefined) return 0;
+  if (typeof result === "object") {
+    const obj = result as {
+      changes?: unknown;
+      rowCount?: unknown;
+      affectedRows?: unknown;
+      count?: unknown;
+    };
+    if (typeof obj.changes === "number" || typeof obj.changes === "bigint") {
+      return Number(obj.changes);
     }
+    if (typeof obj.rowCount === "number") return obj.rowCount;
+    if (typeof obj.affectedRows === "number") return obj.affectedRows;
+    if (typeof obj.count === "number") return obj.count;
   }
-  return trimmed;
+  if (Array.isArray(result)) return result.length;
+  return 0;
 }
 
 /**

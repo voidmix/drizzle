@@ -3,42 +3,23 @@ import test from "node:test";
 import { eq } from "drizzle-orm";
 import { integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 import {
-  abs,
   buildKeysetCursor,
   caseWhen,
-  ceil,
   chunkArray,
   coalesce,
   computeSafeBatchSize,
-  concatWithSeparator,
   conflictUpdateColumns,
   contains,
-  currentDate,
-  currentTime,
-  currentTimestamp,
   decrement,
   endsWith,
   escapeLikePattern,
   extractKeysetCursor,
-  floor,
   increment,
-  length,
-  literal,
-  lower,
-  mod,
-  nest,
-  nullif,
   omitColumns,
   pickColumns,
-  power,
   resolveTableColumnKey,
-  round,
-  sqrt,
   startsWith,
-  substring,
   toSql,
-  trim,
-  upper,
   whereAll,
   whereAny,
 } from "../src/index.js";
@@ -98,27 +79,6 @@ test("universal SQL functions construct typed SQL wrappers", () => {
   assert.ok(caseWhen([], "fallback"));
   assert.ok(caseWhen([{ when: eq(users.id, "u1"), value: "admin" }], "member"));
   assert.ok(coalesce(users.displayName, "Anonymous"));
-  assert.ok(nullif(users.displayName, ""));
-  assert.ok(lower(users.email));
-  assert.ok(upper(users.email));
-  assert.ok(trim(users.email));
-  assert.ok(length(users.email));
-  assert.ok(substring(users.email, 1, 5));
-  assert.ok(substring(users.email, 2));
-  assert.ok(concatWithSeparator(" - ", users.id, users.email));
-  assert.ok(abs(users.score));
-  assert.ok(ceil(users.score));
-  assert.ok(floor(users.score));
-  assert.ok(round(users.score, 2));
-  assert.ok(round(users.score));
-  assert.ok(mod(users.score, 10));
-  assert.ok(power(users.score, 2));
-  assert.ok(sqrt(users.score));
-  assert.ok(currentTimestamp());
-  assert.ok(currentDate());
-  assert.ok(currentTime());
-  assert.ok(literal("static"));
-  assert.ok(nest(eq(users.id, "u1")));
   assert.equal(escapeLikePattern("100%_off\\deal"), "100\\%\\_off\\\\deal");
   assert.ok(contains(users.email, "100%"));
   assert.ok(startsWith(users.email, "user_"));

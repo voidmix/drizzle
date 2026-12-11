@@ -30,8 +30,8 @@ import {
   type DialectUpsertOptions,
 } from "../core/_internal.js";
 import { clampLimit, type CursorPage } from "../core/pagination.js";
-import { extractAffectedRowCount } from "../core/rows.js";
 import { whereAll } from "../sql/expressions.js";
+import { extractAffectedRowCount } from "../sql/utils.js";
 
 /** Driver-agnostic Drizzle v1 PostgreSQL database handle (`postgres.js`, PGlite, `pg`, Neon, Bun SQL). */
 export type PgDatabaseHandle<TRelations extends AnyRelations = AnyRelations> = PgAsyncDatabase<
