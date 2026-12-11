@@ -1,0 +1,30 @@
+README.md
+  h_f0766e80fd3864 16,235-259
+package.json
+  h_f0766e80fd3864 45-48
+src/cache/index.ts
+  h_f0766e80fd3864 1-20
+src/cache/loader.ts
+  h_f0766e80fd3864 1-165
+src/cache/memory.ts
+  h_f0766e80fd3864 1-158
+src/cache/store.ts
+  h_f0766e80fd3864 1-154
+tests/cache.test.ts
+  h_f0766e80fd3864 1-176
+tests/exports.test.ts
+  h_f0766e80fd3864 70-72
+tsdown.config.ts
+  h_f0766e80fd3864 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "102887717d6289a9c4c13a5308f79592eb15f6ac",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
