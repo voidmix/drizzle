@@ -1,0 +1,24 @@
+.oxfmtrc.json
+  h_f0766e80fd3864 1-16
+.oxlintrc.json
+  h_f0766e80fd3864 1-202
+README.md
+  h_f0766e80fd3864 47,139,148
+package.json
+  h_f0766e80fd3864 95-96
+src/cache/store.ts
+  h_f0766e80fd3864 110-114,116-117
+tests/migrate.test.ts
+  h_f0766e80fd3864 43,84
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "ff7c16954844cd9f645c937c4a9d6b9862623e70",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
