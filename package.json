@@ -92,7 +92,8 @@
   },
   "scripts": {
     "build": "tsdown",
-    "lint": "oxlint",
+    "lint": "oxlint --deny-warnings",
+    "lint:fix": "oxlint --fix",
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",

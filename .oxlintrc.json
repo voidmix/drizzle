@@ -1,0 +1,202 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": ["dist/", "node_modules/"],
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "rules": {
+    "eqeqeq": ["error", "always"],
+    "no-console": "warn",
+    "no-await-in-loop": "off",
+    "import/no-cycle": "error",
+    "import/no-duplicates": "error",
+    "unicorn/no-array-sort": "off",
+    "typescript/consistent-type-imports": [
+      "error",
+      {
+        "prefer": "type-imports",
+        "fixStyle": "inline-type-imports"
+      }
+    ],
+    "no-restricted-imports": [
+      "error",
+      {
+        "patterns": [
+          "mysql",
+          "mysql2",
+          "better-sqlite3",
+          "libsql",
+          "@libsql/*",
+          "drizzle-orm/mysql-core*",
+          "drizzle-orm/singlestore-core*"
+        ]
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/cache/**/*.ts"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "node:*",
+              "bun:*",
+              "drizzle-orm",
+              "drizzle-orm/*",
+              "drizzle-kit",
+              "postgres",
+              "@electric-sql/*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/index.ts", "src/core/**/*.ts", "src/sql/**/*.ts"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "node:*",
+              "bun:*",
+              "postgres",
+              "drizzle-kit",
+              "@electric-sql/*",
+              "drizzle-orm/postgres-js*",
+              "drizzle-orm/node-sqlite*",
+              "drizzle-orm/pglite*",
+              "drizzle-orm/pg-core*",
+              "drizzle-orm/sqlite-core*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/pg/**/*.ts"],
+      "excludeFiles": ["src/pg/client.ts", "src/pg/index.ts"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "node:*",
+              "bun:*",
+              "postgres",
+              "drizzle-kit",
+              "@electric-sql/*",
+              "drizzle-orm/postgres-js*",
+              "drizzle-orm/node-sqlite*",
+              "drizzle-orm/sqlite-core*",
+              "drizzle-orm/pglite*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/sqlite/**/*.ts"],
+      "excludeFiles": ["src/sqlite/client.ts", "src/sqlite/index.ts"],
+      "rules": {
+        "import/no-nodejs-modules": "error",
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "node:*",
+              "bun:*",
+              "postgres",
+              "drizzle-kit",
+              "@electric-sql/*",
+              "drizzle-orm/node-sqlite*",
+              "drizzle-orm/pg-core*",
+              "drizzle-orm/postgres-js*",
+              "drizzle-orm/pglite*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/pg/client.ts", "src/pg/index.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "node:sqlite",
+              "drizzle-orm/node-sqlite*",
+              "drizzle-orm/sqlite-core*",
+              "@electric-sql/*",
+              "drizzle-orm/pglite*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/sqlite/client.ts", "src/sqlite/index.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "postgres",
+              "drizzle-orm/pg-core*",
+              "drizzle-orm/postgres-js*",
+              "@electric-sql/*",
+              "drizzle-orm/pglite*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/testing/pg.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "node:sqlite",
+              "postgres",
+              "drizzle-orm/node-sqlite*",
+              "drizzle-orm/sqlite-core*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/testing/sqlite.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              "postgres",
+              "@electric-sql/*",
+              "drizzle-orm/pglite*",
+              "drizzle-orm/pg-core*"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["scripts/**/*.mjs", "tests/**/*.ts"],
+      "rules": {
+        "no-console": "off"
+      }
+    }
+  ]
+}

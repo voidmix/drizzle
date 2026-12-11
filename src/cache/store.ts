@@ -107,11 +107,14 @@ export async function cachedQuery<T>(
  * Invalidates one or more tags on a tag-capable `CacheStore`.
  */
 export async function invalidateTags(store: CacheStore, tags: readonly string[]): Promise<void> {
-  if (!store.invalidateTag || tags.length === 0) return;
-  const uniqueTags = [...new Set(tags)];
-  for (const tag of uniqueTags) {
-    await store.invalidateTag(tag);
+  const invalidateTag = store.invalidateTag;
+  if (!invalidateTag || tags.length === 0) return;
+  if (tags.length === 1) {
+    await invalidateTag.call(store, tags[0]!);
+    return;
   }
+  const uniqueTags = [...new Set(tags)];
+  await Promise.all(uniqueTags.map((tag) => invalidateTag.call(store, tag)));
 }
 
 /**

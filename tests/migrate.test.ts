@@ -40,7 +40,7 @@ test("SQLite migrations: auto-migrate on open, idempotent migrate, backupBeforeM
           id: string;
           name: string;
         }>
-      ).map((r) => ({ ...r }));
+      ).map(({ id, name }) => ({ id, name }));
       assert.deepEqual(rows, [{ id: "i_1", name: "alpha" }]);
 
       // 2. Idempotent re-run with integrity verification
@@ -81,7 +81,7 @@ test("SQLite migrations: auto-migrate on open, idempotent migrate, backupBeforeM
             id: string;
             name: string;
           }>
-        ).map((r) => ({ ...r }));
+        ).map(({ id, name }) => ({ id, name }));
         assert.deepEqual(backupRows, [{ id: "i_1", name: "alpha" }]);
         assert.throws(() => backupClient.raw.prepare("SELECT tag FROM items").all());
       } finally {

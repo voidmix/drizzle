@@ -42,9 +42,9 @@ bun add -d @electric-sql/pglite       # for @voidmix/drizzle/testing/pg
 ### 1. PostgreSQL Client & Extensible Repository (`@voidmix/drizzle/pg`)
 
 ```ts
-import { defineRelations, eq, gt } from "drizzle-orm";
 import { isDbErrorCode, isNotFoundError } from "@voidmix/drizzle";
 import { createPgClient, createPgRepository } from "@voidmix/drizzle/pg";
+import { defineRelations, eq, gt } from "drizzle-orm";
 
 const relations = defineRelations({ users, projects }, (r) => ({
   users: {
@@ -136,7 +136,7 @@ const repo = createPgRepository(myDrizzlePgDb, users, { idColumn: users.id });
 ### 3. SQL Expressions, Safe Search & Whitelisted Sorting (`@voidmix/drizzle/sql`)
 
 ```ts
-import { asc, eq } from "drizzle-orm";
+import { pgCast, pgIContains, pgJsonAgg, pgJsonObject } from "@voidmix/drizzle/pg/query";
 import {
   caseWhen,
   decrement,
@@ -145,7 +145,7 @@ import {
   resolveOrderBy,
   toSql,
 } from "@voidmix/drizzle/sql";
-import { pgCast, pgIContains, pgJsonAgg, pgJsonObject } from "@voidmix/drizzle/pg/query";
+import { asc, eq } from "drizzle-orm";
 
 // Whitelisted dynamic ORDER BY (blocks untrusted sort column injection)
 const orderBy = resolveOrderBy(
