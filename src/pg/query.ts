@@ -1,3 +1,4 @@
+export { enhancePg, type EnhancedPgDb } from "./enhance.js";
 export {
   pgCast,
   pgConcat,
@@ -6,6 +7,8 @@ export {
   pgIStartsWith,
   pgJsonAgg,
   pgJsonbAgg,
+  pgJsonbContains,
+  pgJsonbHasKey,
   pgJsonObject,
   pgRowToJson,
   pgUuidV7,
@@ -21,8 +24,10 @@ export {
   pgFindByIds,
   pgFindMany,
   pgFindManyAndCount,
+  pgTryWithAdvisoryLock,
   pgUpdateMany,
   pgUpsert,
+  pgWithAdvisoryLock,
   type PgBatchInsertOptions,
   type PgCursorPaginateOptions,
   type PgFindManyOptions,

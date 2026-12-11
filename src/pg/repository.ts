@@ -101,6 +101,7 @@ export interface PgRepository<TTable extends PgTable, TId = string> {
   }): Promise<CursorPage<InferSelectModel<TTable>>>;
   count(where?: SQL, options?: PgReadOptions): Promise<number>;
   exists(where: SQL, options?: PgReadOptions): Promise<boolean>;
+  existsById(id: TId, options?: PgReadOptions): Promise<boolean>;
   insert(row: InferInsertModel<TTable>): Promise<InferSelectModel<TTable>>;
   batchInsert(
     rows: readonly InferInsertModel<TTable>[],
@@ -114,6 +115,10 @@ export interface PgRepository<TTable extends PgTable, TId = string> {
     rows: readonly InferInsertModel<TTable>[],
     options?: Partial<PgUpsertOptions<TTable>> & { returning?: true },
   ): Promise<InferSelectModel<TTable>[]>;
+  upsertOne(
+    row: InferInsertModel<TTable>,
+    options?: Partial<Omit<PgUpsertOptions<TTable>, "chunkSize">>,
+  ): Promise<InferSelectModel<TTable>>;
   updateById(
     id: TId,
     patch: Partial<InferInsertModel<TTable>>,
@@ -295,6 +300,13 @@ export function createPgRepository<
         const condition = applySoftDeleteFilter(where, readOpts?.includeDeleted)!;
         return pgExistsRow(executor, table, condition);
       },
+      existsById(id: TId, readOpts?: PgReadOptions) {
+        const condition = applySoftDeleteFilter(
+          eq(options.idColumn, id),
+          readOpts?.includeDeleted,
+        )!;
+        return pgExistsRow(executor, table, condition);
+      },
       async insert(row: TInsert): Promise<TSelect> {
         const stamped = stampInsertTimestamps(row as Record<string, unknown>);
         const rows = (await executor
@@ -326,6 +338,13 @@ export function createPgRepository<
             ? { returning: false as const }
             : { returning: true as const }),
         } as never) as Promise<never>;
+      },
+      async upsertOne(
+        row: TInsert,
+        upsertOpts: Partial<Omit<PgUpsertOptions<TTable>, "chunkSize">> = {},
+      ): Promise<TSelect> {
+        const rows = await base.upsert([row], { ...upsertOpts, returning: true });
+        return rows[0]!;
       },
       async updateById(
         id: TId,

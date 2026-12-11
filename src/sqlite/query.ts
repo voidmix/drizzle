@@ -1,3 +1,4 @@
+export { enhanceSqlite, type EnhancedSqliteDb } from "./enhance.js";
 export {
   sqliteCast,
   sqliteConcat,

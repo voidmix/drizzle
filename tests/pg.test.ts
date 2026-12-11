@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { asc, defineRelations, eq, gt, sql } from "drizzle-orm";
-import { integer, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { integer, jsonb, pgTable, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 import {
   abs,
   caseWhen,
@@ -35,6 +35,7 @@ import {
 } from "../src/index.js";
 import {
   createPgRepository,
+  enhancePg,
   pgBatchInsert,
   pgCast,
   pgConcat,
@@ -50,10 +51,14 @@ import {
   pgIStartsWith,
   pgJsonAgg,
   pgJsonbAgg,
+  pgJsonbContains,
+  pgJsonbHasKey,
   pgJsonObject,
   pgRowToJson,
+  pgTryWithAdvisoryLock,
   pgUpdateMany,
   pgUpsert,
+  pgWithAdvisoryLock,
 } from "../src/pg/query.js";
 import { createTestPg } from "../src/testing/pg.js";
 
@@ -586,6 +591,70 @@ test("@voidmix/drizzle/pg safe LIKE/ILIKE filters, increment/decrement, and Driz
     });
     assert.equal(withProjects?.id, "s1");
     assert.equal(withProjects?.projects.length, 2);
+  } finally {
+    await pg.close();
+  }
+});
+
+test("@voidmix/drizzle/pg enhancePg, upsertOne, existsById, JSONB operators, and advisory locks", async () => {
+  const docs = pgTable("docs", {
+    id: text("id").primaryKey(),
+    meta: jsonb("meta").$type<Record<string, unknown>>().notNull(),
+  });
+
+  const pg = await createTestPg({
+    ddl: "CREATE TABLE docs (id TEXT PRIMARY KEY, meta JSONB NOT NULL);",
+  });
+  try {
+    const db = enhancePg(pg.db);
+    const docsRepo = db.repo(docs, { idColumn: docs.id });
+
+    const created = await docsRepo.upsertOne({
+      id: "d1",
+      meta: { role: "admin", flags: { beta: true } },
+    });
+    assert.equal(created.id, "d1");
+    assert.equal(await docsRepo.existsById("d1"), true);
+    assert.equal(await docsRepo.existsById("d_missing"), false);
+
+    // Update via upsertOne directly returning single row
+    const updated = await docsRepo.upsertOne({
+      id: "d1",
+      meta: { role: "owner", flags: { beta: true }, region: "us" },
+    });
+    assert.equal(updated.meta.role, "owner");
+
+    await db.batchInsert(docs, [{ id: "d2", meta: { role: "viewer", region: "eu" } }]);
+    assert.equal(await db.count(docs), 2);
+
+    // Parameterized JSONB containment & top-level key existence
+    const betaDocs = await db.findMany({
+      table: docs,
+      where: pgJsonbContains(docs.meta, { flags: { beta: true } }),
+    });
+    assert.deepEqual(
+      betaDocs.map((d) => d.id),
+      ["d1"],
+    );
+
+    const withFlags = await db.findMany({
+      table: docs,
+      where: pgJsonbHasKey(docs.meta, "flags"),
+    });
+    assert.deepEqual(
+      withFlags.map((d) => d.id),
+      ["d1"],
+    );
+
+    // Transaction-scoped advisory locks
+    const lockedVal = await pgWithAdvisoryLock(pg.db, "cron:daily-sync", async (tx) => {
+      const txDb = db.withTx(tx);
+      return txDb.count(docs);
+    });
+    assert.equal(lockedVal, 2);
+
+    const tryRes = await pgTryWithAdvisoryLock(pg.db, "cron:daily-sync", async () => "ran");
+    assert.deepEqual(tryRes, { acquired: true, value: "ran" });
   } finally {
     await pg.close();
   }

@@ -4,7 +4,17 @@ import { backup, DatabaseSync } from "node:sqlite";
 import type { AnyRelations, EmptyRelations } from "drizzle-orm";
 import { drizzle, type NodeSQLiteDatabase } from "drizzle-orm/node-sqlite";
 import { migrate } from "drizzle-orm/node-sqlite/migrator";
-import type { DrizzleSQLiteConfig } from "drizzle-orm/sqlite-core";
+import type {
+  DrizzleSQLiteConfig,
+  IndexColumn,
+  SQLiteColumn,
+  SQLiteTable,
+} from "drizzle-orm/sqlite-core";
+import {
+  createSqliteRepository,
+  type SqliteRepository,
+  type SqliteRepositoryOptions,
+} from "./repository.js";
 import type { SqliteTransactionClient } from "./types.js";
 
 export interface CreateSqliteClientOptions<TRelations extends AnyRelations = EmptyRelations> {
@@ -47,6 +57,11 @@ export interface SqliteClient<
   /** Direct escape hatch to Node / Bun built-in `DatabaseSync` (for FTS5, PRAGMAs, custom SQL). */
   readonly raw: DatabaseSync;
   readonly path: string;
+  /** Creates a typed repository bound to this SQLite client. */
+  repo<TTable extends SQLiteTable, TIdColumn extends IndexColumn & SQLiteColumn>(
+    table: TTable,
+    options: SqliteRepositoryOptions<TTable, TIdColumn>,
+  ): SqliteRepository<TTable, TIdColumn["_"]["data"]>;
   /** Runs synchronous Drizzle Kit SQL migrations from the given folder. */
   migrate(migrationsFolder: string): void;
   /** Online consistent hot backup producing a portable single-file SQLite snapshot. */
@@ -124,10 +139,13 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
   }) as NodeSQLiteDatabase<TRelations>;
   let txDepth = 0;
 
-  return {
+  const client: SqliteClient<TRelations> = {
     db,
     raw,
     path: options.path,
+    repo(table, repoOptions) {
+      return createSqliteRepository(client, table, repoOptions);
+    },
     migrate(migrationsFolder: string) {
       migrate(db, { migrationsFolder });
     },
@@ -187,6 +205,8 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
       raw.close();
     },
   };
+
+  return client;
 }
 
 /**

@@ -20,7 +20,7 @@ import { conflictUpdateColumns } from "../sql/columns.js";
 import { whereAll } from "../sql/conditions.js";
 import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
 import { chunkArray, computeSafeBatchSize } from "../sql/utils.js";
-import type { PgExecutor } from "./types.js";
+import type { PgExecutor, PgTransactionHandle } from "./types.js";
 
 const PG_SAFE_BIND_PARAMS = 60_000;
 
@@ -402,4 +402,46 @@ export async function pgDeleteWhere<TTable extends PgTable>(
   where: SQL,
 ): Promise<number> {
   return extractAffectedRowCount(await db.delete(table).where(where));
+}
+
+/**
+ * Runs `fn` inside a PostgreSQL transaction guarded by a transaction-scoped advisory lock
+ * (`pg_advisory_xact_lock(hashtextextended($1, 0))`). Automatically released on commit or rollback.
+ */
+export async function pgWithAdvisoryLock<T>(
+  db: PgExecutor,
+  lockKey: string,
+  fn: (tx: PgTransactionHandle) => Promise<T>,
+): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(CAST(${lockKey} AS text), 0))`,
+    );
+    return fn(tx);
+  });
+}
+
+/**
+ * Non-blocking variant of `pgWithAdvisoryLock` using `pg_try_advisory_xact_lock`.
+ * Returns `{ acquired: false }` immediately if another session currently holds the lock.
+ */
+export async function pgTryWithAdvisoryLock<T>(
+  db: PgExecutor,
+  lockKey: string,
+  fn: (tx: PgTransactionHandle) => Promise<T>,
+): Promise<{ acquired: true; value: T } | { acquired: false }> {
+  return db.transaction(async (tx) => {
+    const res = await tx.execute(
+      sql`SELECT pg_try_advisory_xact_lock(hashtextextended(CAST(${lockKey} AS text), 0)) AS locked`,
+    );
+    const rows = Array.isArray(res)
+      ? (res as Array<{ locked?: unknown }>)
+      : ((res as { rows?: Array<{ locked?: unknown }> }).rows ?? []);
+    const locked = Boolean(rows[0]?.locked);
+    if (!locked) {
+      return { acquired: false as const };
+    }
+    const value = await fn(tx);
+    return { acquired: true as const, value };
+  });
 }

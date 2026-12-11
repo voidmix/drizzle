@@ -102,6 +102,7 @@ export interface SqliteRepository<TTable extends SQLiteTable, TId = string> {
   }): CursorPage<InferSelectModel<TTable>>;
   count(where?: SQL, options?: SqliteReadOptions): number;
   exists(where: SQL, options?: SqliteReadOptions): boolean;
+  existsById(id: TId, options?: SqliteReadOptions): boolean;
   insert(row: InferInsertModel<TTable>): InferSelectModel<TTable>;
   batchInsert(
     rows: readonly InferInsertModel<TTable>[],
@@ -115,6 +116,10 @@ export interface SqliteRepository<TTable extends SQLiteTable, TId = string> {
     rows: readonly InferInsertModel<TTable>[],
     options?: Partial<SqliteUpsertOptions<TTable>> & { returning?: true },
   ): InferSelectModel<TTable>[];
+  upsertOne(
+    row: InferInsertModel<TTable>,
+    options?: Partial<Omit<SqliteUpsertOptions<TTable>, "chunkSize">>,
+  ): InferSelectModel<TTable>;
   updateById(
     id: TId,
     patch: Partial<InferInsertModel<TTable>>,
@@ -296,6 +301,13 @@ export function createSqliteRepository<
         const condition = applySoftDeleteFilter(where, readOpts?.includeDeleted)!;
         return sqliteExistsRow(client.db, table, condition);
       },
+      existsById(id: TId, readOpts?: SqliteReadOptions): boolean {
+        const condition = applySoftDeleteFilter(
+          eq(options.idColumn, id),
+          readOpts?.includeDeleted,
+        )!;
+        return sqliteExistsRow(client.db, table, condition);
+      },
       insert(row: TInsert): TSelect {
         const stamped = stampInsertTimestamps(row as Record<string, unknown>);
         const rows = client.db
@@ -328,6 +340,13 @@ export function createSqliteRepository<
             ? { returning: false as const }
             : { returning: true as const }),
         } as never) as never;
+      },
+      upsertOne(
+        row: TInsert,
+        upsertOpts: Partial<Omit<SqliteUpsertOptions<TTable>, "chunkSize">> = {},
+      ): TSelect {
+        const rows = base.upsert([row], { ...upsertOpts, returning: true });
+        return rows[0]!;
       },
       updateById(id: TId, patch: Partial<TInsert>, readOpts?: SqliteReadOptions): TSelect | null {
         const stamped = stampUpdatedAt(patch as Record<string, unknown>);

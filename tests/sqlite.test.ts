@@ -31,6 +31,7 @@ import {
 import {
   createSqliteClient,
   createSqliteRepository,
+  enhanceSqlite,
   formatFtsMatchQuery,
   sqliteBatchInsert,
   sqliteCast,
@@ -418,6 +419,21 @@ test("@voidmix/drizzle/sqlite repository: inTransaction, chained extend, created
     assert.equal(repo.deleteByIds(["s2", "s3"]), 2);
     assert.equal(repo.deleteWhere(eq(notes.id, "s1")), 1);
     assert.equal(repo.count(), 0);
+
+    // client.repo() & enhanceSqlite() + upsertOne + existsById
+    const directRepo = client.repo(notes, { idColumn: notes.id });
+    const one = directRepo.upsertOne({ id: "u1", slug: "u-one", body: "First", views: 1 });
+    assert.equal(one.id, "u1");
+    assert.equal(directRepo.existsById("u1"), true);
+    const oneUpdated = directRepo.upsertOne({ id: "u1", slug: "u-one", body: "Second", views: 2 });
+    assert.equal(oneUpdated.body, "Second");
+
+    const enhanced = enhanceSqlite(client);
+    assert.equal(enhanced.count(notes), 1);
+    assert.equal(
+      enhanced.inTransaction((tx) => tx.exists(notes, eq(notes.id, "u1"))),
+      true,
+    );
   } finally {
     client.close();
   }

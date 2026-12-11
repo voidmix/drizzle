@@ -109,3 +109,18 @@ export function pgIStartsWith(column: SQLWrapper, value: string): SQL {
 export function pgIEndsWith(column: SQLWrapper, value: string): SQL {
   return sql`${column} ILIKE ${`%${escapeLikePattern(value)}`} ESCAPE '\\'`;
 }
+
+/**
+ * Parameterized PostgreSQL JSONB containment check (`column @> CAST($1 AS jsonb)`).
+ */
+export function pgJsonbContains(column: SQLWrapper, subset: unknown): SQL {
+  return sql`${column} @> CAST(${JSON.stringify(subset)} AS jsonb)`;
+}
+
+/**
+ * Parameterized PostgreSQL JSONB top-level key existence check (`jsonb_exists(column, CAST($1 AS text))`).
+ * Uses `jsonb_exists()` instead of the `?` operator to avoid placeholder collisions across drivers.
+ */
+export function pgJsonbHasKey(column: SQLWrapper, key: string): SQL {
+  return sql`jsonb_exists(${column}, CAST(${key} AS text))`;
+}

@@ -1,9 +1,10 @@
 import { sql, type AnyRelations, type EmptyRelations } from "drizzle-orm";
-import type { DrizzlePgConfig } from "drizzle-orm/pg-core";
+import type { DrizzlePgConfig, IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Options, type PostgresType, type Sql } from "postgres";
 import { withDbRetry, type DbRetryOptions } from "../core/retry.js";
+import { createPgRepository, type PgRepository, type PgRepositoryOptions } from "./repository.js";
 
 export type PostgresJsTransactionHandle<TRelations extends AnyRelations = EmptyRelations> =
   Parameters<Parameters<PostgresJsDatabase<TRelations>["transaction"]>[0]>[0];
@@ -32,6 +33,11 @@ export interface CreatePgClientOptions<TRelations extends AnyRelations = EmptyRe
 export interface PgClient<TRelations extends AnyRelations = EmptyRelations> {
   readonly db: PostgresJsDatabase<TRelations>;
   readonly sql: Sql;
+  /** Creates a typed repository bound to this PostgreSQL client's Drizzle instance. */
+  repo<TTable extends PgTable, TIdColumn extends IndexColumn & PgColumn>(
+    table: TTable,
+    options: PgRepositoryOptions<TTable, TIdColumn>,
+  ): PgRepository<TTable, TIdColumn["_"]["data"]>;
   /** Executes controlled SQL migrations from a Drizzle Kit migrations folder. */
   migrate(migrationsFolder: string): Promise<void>;
   /** Lightweight `SELECT 1` liveness probe returning latency in ms. */
@@ -66,6 +72,9 @@ export function createPgClient<TRelations extends AnyRelations = EmptyRelations>
   return {
     db,
     sql: client,
+    repo(table, repoOptions) {
+      return createPgRepository(db, table, repoOptions);
+    },
     async migrate(migrationsFolder: string) {
       await migrate(db, { migrationsFolder });
     },
