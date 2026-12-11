@@ -6,13 +6,13 @@ import type { PgDatabaseHandle } from "../pg/queries.js";
 
 export interface TestPgOptions<TRelations extends AnyRelations = EmptyRelations> {
   /** Optional raw SQL DDL executed immediately on startup. */
-  ddl?: string;
+  ddl?: string | undefined;
   /** Optional Drizzle Kit migrations folder applied via `drizzle-orm/pglite/migrator`. */
-  migrationsFolder?: string;
+  migrationsFolder?: string | undefined;
   /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
-  relations?: TRelations;
+  relations?: TRelations | undefined;
   /** Optional Drizzle query logger. */
-  logger?: DrizzlePgConfig<TRelations>["logger"];
+  logger?: DrizzlePgConfig<TRelations>["logger"] | undefined;
 }
 
 export interface TestPgHandle<TRelations extends AnyRelations = EmptyRelations> {

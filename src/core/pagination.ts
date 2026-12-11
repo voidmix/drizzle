@@ -3,9 +3,9 @@ import type { JsonPrimitive } from "type-fest";
 export type CursorPayload = Record<string, JsonPrimitive>;
 
 export interface LimitClampOptions {
-  defaultLimit?: number;
-  minLimit?: number;
-  maxLimit?: number;
+  defaultLimit?: number | undefined;
+  minLimit?: number | undefined;
+  maxLimit?: number | undefined;
 }
 
 export interface CursorPage<T> {

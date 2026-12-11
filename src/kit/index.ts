@@ -3,15 +3,15 @@ import { defineConfig, type Config } from "drizzle-kit";
 export interface VoidmixDrizzleKitOptions {
   dialect: "postgresql" | "sqlite";
   /** Path or array of paths to Drizzle schema file(s). Default: `./src/schema.ts`. */
-  schema?: string | string[];
+  schema?: string | string[] | undefined;
   /** Output directory for generated SQL migrations. Default: `./drizzle`. */
-  out?: string;
+  out?: string | undefined;
   /** Database URL (PG connection string or SQLite file path). Falls back to `DATABASE_URL`. */
-  url?: string;
+  url?: string | undefined;
   /** Emit `--> statement-breakpoint` markers in generated SQL (default: true). */
-  breakpoints?: boolean;
+  breakpoints?: boolean | undefined;
   /** Verbose SQL output (default: true). */
-  verbose?: boolean;
+  verbose?: boolean | undefined;
 }
 
 /**

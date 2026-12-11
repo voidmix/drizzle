@@ -2,9 +2,9 @@ import type { Promisable } from "type-fest";
 
 export interface CacheSetOptions {
   /** Time-to-live in milliseconds. */
-  ttlMs?: number;
+  ttlMs?: number | undefined;
   /** Optional invalidation tags (e.g. `["users", "user:u_1"]`). */
-  tags?: readonly string[];
+  tags?: readonly string[] | undefined;
 }
 
 /**
@@ -24,21 +24,21 @@ export interface CachedQueryOptions {
   /** Cache entry key. */
   key: string;
   /** Optional TTL in milliseconds. */
-  ttlMs?: number;
+  ttlMs?: number | undefined;
   /** Optional tags associated with this entry for bulk invalidation. */
-  tags?: readonly string[];
+  tags?: readonly string[] | undefined;
   /**
    * When `true`, skips both cache reads and writes (always pass `true` inside active DB transactions
    * so uncommitted or rolled-back writes never pollute the cache).
    */
-  bypass?: boolean;
+  bypass?: boolean | undefined;
   /** Whether to store `null` results in cache (default: false). */
-  cacheNull?: boolean;
+  cacheNull?: boolean | undefined;
   /**
    * Coalesce concurrent cache misses for the same key into a single underlying DB fetch
    * (cache-stampede / singleflight protection, default: true).
    */
-  dedupeInFlight?: boolean;
+  dedupeInFlight?: boolean | undefined;
 }
 
 const inFlightByStore = new WeakMap<CacheStore, Map<string, Promise<unknown>>>();

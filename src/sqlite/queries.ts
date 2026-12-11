@@ -128,7 +128,7 @@ export function sqliteFindByIds<TTable extends SQLiteTable, TId>(
   table: TTable,
   idColumn: Column,
   ids: readonly TId[],
-  options: { where?: SQL; chunkSize?: number } = {},
+  options: { where?: SQL | undefined; chunkSize?: number | undefined } = {},
 ): InferSelectModel<TTable>[] {
   if (ids.length === 0) return [];
   const results: InferSelectModel<TTable>[] = [];
@@ -203,13 +203,13 @@ export function sqliteUpsert<TTable extends SQLiteTable>(
   client: SqliteTransactionClient,
   table: TTable,
   rows: readonly InferInsertModel<TTable>[],
-  options: SqliteUpsertOptions<TTable> & { returning?: true },
+  options: SqliteUpsertOptions<TTable> & { returning?: true | undefined },
 ): InferSelectModel<TTable>[];
 export function sqliteUpsert<TTable extends SQLiteTable>(
   client: SqliteTransactionClient,
   table: TTable,
   rows: readonly InferInsertModel<TTable>[],
-  options: SqliteUpsertOptions<TTable> & { returning?: boolean },
+  options: SqliteUpsertOptions<TTable> & { returning?: boolean | undefined },
 ): InferSelectModel<TTable>[] | number {
   const shouldReturn = options.returning !== false;
   if (rows.length === 0) return shouldReturn ? [] : 0;
@@ -255,12 +255,12 @@ export function sqliteUpdateMany<TTable extends SQLiteTable>(
 export function sqliteUpdateMany<TTable extends SQLiteTable>(
   client: SqliteTransactionClient,
   table: TTable,
-  options: SqliteUpdateManyBaseOptions<TTable> & { returning?: false },
+  options: SqliteUpdateManyBaseOptions<TTable> & { returning?: false | undefined },
 ): number;
 export function sqliteUpdateMany<TTable extends SQLiteTable>(
   client: SqliteTransactionClient,
   table: TTable,
-  options: SqliteUpdateManyBaseOptions<TTable> & { returning?: boolean },
+  options: SqliteUpdateManyBaseOptions<TTable> & { returning?: boolean | undefined },
 ): number | InferSelectModel<TTable>[] {
   if (Object.keys(options.set).length === 0) return options.returning ? [] : 0;
 
@@ -302,7 +302,7 @@ export function sqliteDeleteByIds<TTable extends SQLiteTable, TId>(
   table: TTable,
   idColumn: Column,
   ids: readonly TId[],
-  options: { where?: SQL; chunkSize?: number } = {},
+  options: { where?: SQL | undefined; chunkSize?: number | undefined } = {},
 ): number {
   if (ids.length === 0) return 0;
   const chunks = prepareIdChunks(ids, options.chunkSize, SQLITE_SAFE_BIND_PARAMS);

@@ -26,7 +26,10 @@ export class DbNotFoundError extends Error {
   readonly code = "NOT_FOUND" as const;
   readonly entity?: string;
 
-  constructor(message = "Record not found", options?: { entity?: string; cause?: unknown }) {
+  constructor(
+    message = "Record not found",
+    options?: { entity?: string | undefined; cause?: unknown },
+  ) {
     super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
     this.name = "DbNotFoundError";
     if (options?.entity !== undefined) this.entity = options.entity;

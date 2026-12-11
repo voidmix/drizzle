@@ -126,7 +126,7 @@ export function createPgRepository<
         pgBatchInsert(executor, table, h.stampInsertRows(rows), batchOpts),
       upsert(
         rows: readonly TInsert[],
-        upsertOpts: Partial<PgUpsertOptions<TTable>> & { returning?: boolean } = {},
+        upsertOpts: Partial<PgUpsertOptions<TTable>> & { returning?: boolean | undefined } = {},
       ): Promise<never> {
         return pgUpsert(
           executor,
@@ -162,10 +162,10 @@ export function createPgRepository<
       updateMany(updateOpts: {
         where: SQL;
         set: Partial<TInsert> | Record<string, unknown>;
-        limit?: number;
-        orderBy?: SQL | PgColumn | readonly (SQL | PgColumn)[];
-        includeDeleted?: boolean;
-        returning?: boolean;
+        limit?: number | undefined;
+        orderBy?: SQL | PgColumn | readonly (SQL | PgColumn)[] | undefined;
+        includeDeleted?: boolean | undefined;
+        returning?: boolean | undefined;
       }): Promise<never> {
         return pgUpdateMany(
           executor,

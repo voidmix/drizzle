@@ -29,43 +29,43 @@ type MaybePromise<T, TMode extends "async" | "sync"> = TMode extends "async" ? P
 
 export interface DialectReadOptions {
   /** Include soft-deleted rows when `deletedAtColumn` is configured (default: false). */
-  includeDeleted?: boolean;
+  includeDeleted?: boolean | undefined;
 }
 
 export interface DialectBatchInsertOptions {
-  chunkSize?: number;
-  onConflictDoNothing?: boolean;
+  chunkSize?: number | undefined;
+  onConflictDoNothing?: boolean | undefined;
 }
 
 export interface DialectCursorPaginateOptions<TTable extends Table> {
   table: TTable;
   orderBy: readonly KeysetColumnSpec[];
-  cursor?: string | null;
-  limit?: number;
-  where?: SQL;
+  cursor?: string | null | undefined;
+  limit?: number | undefined;
+  where?: SQL | undefined;
 }
 
 export interface DialectFindManyOptions<TTable extends Table, TColumn extends Column> {
   table: TTable;
-  where?: SQL;
-  orderBy?: SQL | TColumn | readonly (SQL | TColumn)[];
-  limit?: number;
-  offset?: number;
+  where?: SQL | undefined;
+  orderBy?: SQL | TColumn | readonly (SQL | TColumn)[] | undefined;
+  limit?: number | undefined;
+  offset?: number | undefined;
 }
 
 export interface DialectUpsertOptions<TTable extends Table, TIndexColumn> {
   target: TIndexColumn | TIndexColumn[];
-  excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[];
-  chunkSize?: number;
+  excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined;
+  chunkSize?: number | undefined;
 }
 
 export interface DialectUpdateManyBaseOptions<TTable extends Table, TColumn extends Column> {
   where: SQL;
   set: Partial<InferInsertModel<TTable>> | Record<string, unknown>;
   /** Optional row cap; requires `idColumn` when specified. */
-  limit?: number;
-  orderBy?: SQL | TColumn | readonly (SQL | TColumn)[];
-  idColumn?: TColumn;
+  limit?: number | undefined;
+  orderBy?: SQL | TColumn | readonly (SQL | TColumn)[] | undefined;
+  idColumn?: TColumn | undefined;
 }
 
 export interface DialectRepositoryOptions<
@@ -74,15 +74,15 @@ export interface DialectRepositoryOptions<
   TColumn extends Column,
 > {
   idColumn: TIdColumn;
-  idKey?: keyof TTable["_"]["columns"];
+  idKey?: keyof TTable["_"]["columns"] | undefined;
   /** Optional `created_at` column stamped on insert when omitted and auto-excluded from upsert updates. */
-  createdAtColumn?: TColumn;
+  createdAtColumn?: TColumn | undefined;
   /** Optional `updated_at` column automatically stamped on insert, update & upsert when omitted. */
-  updatedAtColumn?: TColumn;
+  updatedAtColumn?: TColumn | undefined;
   /** Optional `deleted_at` column enabling opt-in soft deletes and automatic `IS NULL` filtering. */
-  deletedAtColumn?: TColumn;
+  deletedAtColumn?: TColumn | undefined;
   /** Clock provider for `createdAtColumn` / `updatedAtColumn` / `deletedAtColumn`. */
-  now?: () => Date | string | number;
+  now?: (() => Date | string | number) | undefined;
 }
 
 export interface DialectRepositoryMethods<
@@ -98,11 +98,11 @@ export interface DialectRepositoryMethods<
   ): MaybePromise<InferSelectModel<TTable> | null, TMode>;
   findByIdOrThrow(
     id: TId,
-    options?: DialectReadOptions & { message?: string },
+    options?: DialectReadOptions & { message?: string | undefined },
   ): MaybePromise<InferSelectModel<TTable>, TMode>;
   findByIds(
     ids: readonly TId[],
-    options?: DialectReadOptions & { chunkSize?: number },
+    options?: DialectReadOptions & { chunkSize?: number | undefined },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   findOne(
     where: SQL,
@@ -110,7 +110,7 @@ export interface DialectRepositoryMethods<
   ): MaybePromise<InferSelectModel<TTable> | null, TMode>;
   findOneOrThrow(
     where: SQL,
-    options?: DialectReadOptions & { message?: string },
+    options?: DialectReadOptions & { message?: string | undefined },
   ): MaybePromise<InferSelectModel<TTable>, TMode>;
   findMany(
     options?: Omit<DialectFindManyOptions<TTable, TColumn>, "table"> & DialectReadOptions,
@@ -118,16 +118,16 @@ export interface DialectRepositoryMethods<
   paginate(options: {
     page: number;
     pageSize: number;
-    where?: SQL;
+    where?: SQL | undefined;
     orderBy?: DialectFindManyOptions<TTable, TColumn>["orderBy"];
-    includeDeleted?: boolean;
+    includeDeleted?: boolean | undefined;
   }): MaybePromise<OffsetPage<InferSelectModel<TTable>>, TMode>;
   cursorPaginate(options: {
     orderBy: readonly KeysetColumnSpec[];
-    cursor?: string | null;
-    limit?: number;
-    where?: SQL;
-    includeDeleted?: boolean;
+    cursor?: string | null | undefined;
+    limit?: number | undefined;
+    where?: SQL | undefined;
+    includeDeleted?: boolean | undefined;
   }): MaybePromise<CursorPage<InferSelectModel<TTable>>, TMode>;
   count(where?: SQL, options?: DialectReadOptions): MaybePromise<number, TMode>;
   exists(where: SQL, options?: DialectReadOptions): MaybePromise<boolean, TMode>;
@@ -143,7 +143,9 @@ export interface DialectRepositoryMethods<
   ): MaybePromise<number, TMode>;
   upsert(
     rows: readonly InferInsertModel<TTable>[],
-    options?: Partial<DialectUpsertOptions<TTable, TIndexColumn>> & { returning?: true },
+    options?: Partial<DialectUpsertOptions<TTable, TIndexColumn>> & {
+      returning?: true | undefined;
+    },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   upsertOne(
     row: InferInsertModel<TTable>,
@@ -157,7 +159,7 @@ export interface DialectRepositoryMethods<
   updateByIdOrThrow(
     id: TId,
     patch: Partial<InferInsertModel<TTable>>,
-    options?: DialectReadOptions & { message?: string },
+    options?: DialectReadOptions & { message?: string | undefined },
   ): MaybePromise<InferSelectModel<TTable>, TMode>;
   updateMany(
     options: Omit<DialectUpdateManyBaseOptions<TTable, TColumn>, "idColumn"> &
@@ -165,10 +167,13 @@ export interface DialectRepositoryMethods<
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   updateMany(
     options: Omit<DialectUpdateManyBaseOptions<TTable, TColumn>, "idColumn"> &
-      DialectReadOptions & { returning?: false },
+      DialectReadOptions & { returning?: false | undefined },
   ): MaybePromise<number, TMode>;
   deleteById(id: TId): MaybePromise<boolean, TMode>;
-  deleteByIds(ids: readonly TId[], options?: { chunkSize?: number }): MaybePromise<number, TMode>;
+  deleteByIds(
+    ids: readonly TId[],
+    options?: { chunkSize?: number | undefined },
+  ): MaybePromise<number, TMode>;
   deleteWhere(where: SQL): MaybePromise<number, TMode>;
   softDeleteById(id: TId): MaybePromise<InferSelectModel<TTable> | null, TMode>;
   restoreById(id: TId): MaybePromise<InferSelectModel<TTable> | null, TMode>;
@@ -189,7 +194,7 @@ export interface DialectEnhancedMethods<
     table: TTable,
     idColumn: Column,
     ids: readonly TId[],
-    options?: { where?: SQL; chunkSize?: number },
+    options?: { where?: SQL | undefined; chunkSize?: number | undefined },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   findManyAndCount<TTable extends TTableBase>(
     options: DialectFindManyOptions<TTable, TColumn>,
@@ -210,7 +215,7 @@ export interface DialectEnhancedMethods<
   upsert<TTable extends TTableBase>(
     table: TTable,
     rows: readonly InferInsertModel<TTable>[],
-    options: DialectUpsertOptions<TTable, TIndexColumn> & { returning?: true },
+    options: DialectUpsertOptions<TTable, TIndexColumn> & { returning?: true | undefined },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   updateMany<TTable extends TTableBase>(
     table: TTable,
@@ -218,13 +223,13 @@ export interface DialectEnhancedMethods<
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   updateMany<TTable extends TTableBase>(
     table: TTable,
-    options: DialectUpdateManyBaseOptions<TTable, TColumn> & { returning?: false },
+    options: DialectUpdateManyBaseOptions<TTable, TColumn> & { returning?: false | undefined },
   ): MaybePromise<number, TMode>;
   deleteByIds<TTable extends TTableBase, TId>(
     table: TTable,
     idColumn: Column,
     ids: readonly TId[],
-    options?: { where?: SQL; chunkSize?: number },
+    options?: { where?: SQL | undefined; chunkSize?: number | undefined },
   ): MaybePromise<number, TMode>;
   deleteWhere<TTable extends TTableBase>(table: TTable, where: SQL): MaybePromise<number, TMode>;
 }
@@ -258,9 +263,9 @@ export function prepareIdChunks<TId>(
 
 export function prepareCursorQuery(options: {
   orderBy: readonly KeysetColumnSpec[];
-  cursor?: string | null;
-  limit?: number;
-  where?: SQL;
+  cursor?: string | null | undefined;
+  limit?: number | undefined;
+  where?: SQL | undefined;
 }) {
   const limit = clampLimit(options.limit, { defaultLimit: 25, maxLimit: 200 });
   const keyset = buildKeysetCursor(options.orderBy, decodeCursor(options.cursor));
@@ -280,7 +285,10 @@ export function finalizeCursorPage<T>(
 export function prepareUpsertPlan<TTable extends Table, TRow>(
   table: TTable,
   rows: readonly TRow[],
-  options: { excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[]; chunkSize?: number },
+  options: {
+    excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined;
+    chunkSize?: number | undefined;
+  },
   maxBindParams: number,
 ) {
   const chunks = prepareBatchChunks(table, rows, options.chunkSize, maxBindParams);
@@ -432,7 +440,9 @@ export function createRepoHelpers<TTable extends Table>(
     return { patch, where };
   };
 
-  const buildFindByIdsOpts = (readOpts?: DialectReadOptions & { chunkSize?: number }) => {
+  const buildFindByIdsOpts = (
+    readOpts?: DialectReadOptions & { chunkSize?: number | undefined },
+  ) => {
     const softFilter = applySoftDeleteFilter(undefined, readOpts?.includeDeleted);
     return {
       ...(softFilter ? { where: softFilter } : {}),
@@ -440,7 +450,9 @@ export function createRepoHelpers<TTable extends Table>(
     };
   };
 
-  const buildFindManyOpts = <TQuery extends { where?: SQL; includeDeleted?: boolean }>(
+  const buildFindManyOpts = <
+    TQuery extends { where?: SQL | undefined; includeDeleted?: boolean | undefined },
+  >(
     queryOpts: TQuery,
   ) => {
     const { includeDeleted, where, ...rest } = queryOpts;
@@ -451,9 +463,9 @@ export function createRepoHelpers<TTable extends Table>(
   const buildPaginateOpts = <TOrder>(pageOpts: {
     page: number;
     pageSize: number;
-    where?: SQL;
+    where?: SQL | undefined;
     orderBy?: TOrder;
-    includeDeleted?: boolean;
+    includeDeleted?: boolean | undefined;
   }) => {
     const { page, pageSize, offset } = normalizePaginate(pageOpts.page, pageOpts.pageSize);
     const effectiveWhere = applySoftDeleteFilter(pageOpts.where, pageOpts.includeDeleted);
@@ -472,10 +484,10 @@ export function createRepoHelpers<TTable extends Table>(
 
   const buildCursorOpts = (cursorOpts: {
     orderBy: readonly KeysetColumnSpec[];
-    cursor?: string | null;
-    limit?: number;
-    where?: SQL;
-    includeDeleted?: boolean;
+    cursor?: string | null | undefined;
+    limit?: number | undefined;
+    where?: SQL | undefined;
+    includeDeleted?: boolean | undefined;
   }) => {
     const effectiveWhere = applySoftDeleteFilter(cursorOpts.where, cursorOpts.includeDeleted);
     return {
@@ -489,9 +501,9 @@ export function createRepoHelpers<TTable extends Table>(
 
   const buildUpsertOpts = (upsertOpts: {
     target?: unknown;
-    excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[];
-    chunkSize?: number;
-    returning?: boolean;
+    excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined;
+    chunkSize?: number | undefined;
+    returning?: boolean | undefined;
   }) => ({
     target: upsertOpts.target ?? options.idColumn,
     excludeFromUpdate: upsertOpts.excludeFromUpdate ?? defaultUpsertExclude,
@@ -504,10 +516,10 @@ export function createRepoHelpers<TTable extends Table>(
   const buildUpdateManyOpts = (updateOpts: {
     where: SQL;
     set: Record<string, unknown>;
-    limit?: number;
+    limit?: number | undefined;
     orderBy?: unknown;
-    includeDeleted?: boolean;
-    returning?: boolean;
+    includeDeleted?: boolean | undefined;
+    returning?: boolean | undefined;
   }) => ({
     where: applySoftDeleteFilter(updateOpts.where, updateOpts.includeDeleted)!,
     set: stampUpdatedAt(updateOpts.set),

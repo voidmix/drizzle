@@ -9,11 +9,11 @@ export interface BatchLoaderOptions<TKey, TValue> {
     keys: readonly TKey[],
   ) => Promisable<ReadonlyMap<TKey, TValue | null> | readonly (TValue | null | undefined)[]>;
   /** Maximum number of keys per batch invocation (default: 500). */
-  maxBatchSize?: number;
+  maxBatchSize?: number | undefined;
   /** Optional key serializer for deduplication (default: identity for primitives / `String(key)`). */
-  cacheKeyFn?: (key: TKey) => string;
+  cacheKeyFn?: ((key: TKey) => string) | undefined;
   /** Enable per-loader deduplication cache for the lifetime of the request (default: true). */
-  cache?: boolean;
+  cache?: boolean | undefined;
 }
 
 export interface BatchLoader<TKey, TValue> {

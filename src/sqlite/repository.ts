@@ -136,7 +136,7 @@ export function createSqliteRepository<
         sqliteBatchInsert(client, table, h.stampInsertRows(rows), batchOpts),
       upsert(
         rows: readonly TInsert[],
-        upsertOpts: Partial<SqliteUpsertOptions<TTable>> & { returning?: boolean } = {},
+        upsertOpts: Partial<SqliteUpsertOptions<TTable>> & { returning?: boolean | undefined } = {},
       ): never {
         return sqliteUpsert(
           client,
@@ -170,10 +170,10 @@ export function createSqliteRepository<
       updateMany(updateOpts: {
         where: SQL;
         set: Partial<TInsert> | Record<string, unknown>;
-        limit?: number;
-        orderBy?: SQL | SQLiteColumn | readonly (SQL | SQLiteColumn)[];
-        includeDeleted?: boolean;
-        returning?: boolean;
+        limit?: number | undefined;
+        orderBy?: SQL | SQLiteColumn | readonly (SQL | SQLiteColumn)[] | undefined;
+        includeDeleted?: boolean | undefined;
+        returning?: boolean | undefined;
       }): never {
         return sqliteUpdateMany(
           client,

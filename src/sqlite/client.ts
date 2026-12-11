@@ -21,9 +21,9 @@ export interface SqliteMigrateSyncOptions {
   /** Path to Drizzle Kit v1 migrations directory (`<timestamp>_<name>/migration.sql` subdirectories). */
   migrationsFolder: string;
   /** Custom migrations tracking table name (default: `"__drizzle_migrations"`). */
-  migrationsTable?: string;
+  migrationsTable?: string | undefined;
   /** Run `PRAGMA integrity_check;` after migrations complete (default: `false`). */
-  verifyIntegrity?: boolean;
+  verifyIntegrity?: boolean | undefined;
 }
 
 export interface SqliteMigrateOptions extends SqliteMigrateSyncOptions {
@@ -31,7 +31,7 @@ export interface SqliteMigrateOptions extends SqliteMigrateSyncOptions {
    * Automatically create a consistent single-file hot backup before applying migrations (file-backed DBs only).
    * Pass a custom destination path, or `true` to write `<dbPath>.pre-migrate-<timestamp>.bak`.
    */
-  backupBeforeMigrate?: boolean | string;
+  backupBeforeMigrate?: boolean | string | undefined;
 }
 
 export interface SqliteMigrateResult {
@@ -46,29 +46,29 @@ export interface CreateSqliteClientOptions<TRelations extends AnyRelations = Emp
   /** Path to SQLite database file, or `:memory:` for ephemeral in-memory databases. */
   path: string;
   /** Enable WAL journal mode for file-backed DBs (default: true). */
-  wal?: boolean;
+  wal?: boolean | undefined;
   /** Enforce foreign key constraints (default: true). */
-  foreignKeys?: boolean;
+  foreignKeys?: boolean | undefined;
   /** Busy timeout in milliseconds (default: 5000). */
-  busyTimeoutMs?: number;
+  busyTimeoutMs?: number | undefined;
   /** Synchronous pragma level (default: "NORMAL" when WAL is enabled). */
-  synchronous?: "OFF" | "NORMAL" | "FULL" | "EXTRA";
+  synchronous?: "OFF" | "NORMAL" | "FULL" | "EXTRA" | undefined;
   /** Keep SQLite temporary tables and indices in memory (`PRAGMA temp_store = MEMORY;`, default: true). */
-  tempStoreMemory?: boolean;
+  tempStoreMemory?: boolean | undefined;
   /** Optional SQLite page cache budget in KiB (`PRAGMA cache_size = -<KiB>;`, e.g. `64000` for ~64MB). */
-  cacheSizeKb?: number;
+  cacheSizeKb?: number | undefined;
   /** POSIX mode for auto-created parent directories (default: 0o700). */
-  dirMode?: number;
+  dirMode?: number | undefined;
   /** Open read-only (default: false). */
-  readOnly?: boolean;
+  readOnly?: boolean | undefined;
   /** Optional Drizzle Kit migrations folder to apply automatically on startup (non-readOnly DBs). */
-  migrationsFolder?: string;
+  migrationsFolder?: string | undefined;
   /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
-  relations?: TRelations;
+  relations?: TRelations | undefined;
   /** Optional Drizzle query logger. */
-  logger?: DrizzleSQLiteConfig<TRelations>["logger"];
+  logger?: DrizzleSQLiteConfig<TRelations>["logger"] | undefined;
   /** Additional Drizzle SQLite config overrides (`jit`, `paramsInErrors`, `codecs`). */
-  drizzleConfig?: Omit<DrizzleSQLiteConfig<TRelations>, "relations" | "logger">;
+  drizzleConfig?: Omit<DrizzleSQLiteConfig<TRelations>, "relations" | "logger"> | undefined;
 }
 
 export interface SqliteIntegrityResult {

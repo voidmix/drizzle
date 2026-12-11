@@ -131,7 +131,7 @@ export async function pgFindByIds<TTable extends PgTable, TId>(
   table: TTable,
   idColumn: Column,
   ids: readonly TId[],
-  options: { where?: SQL; chunkSize?: number } = {},
+  options: { where?: SQL | undefined; chunkSize?: number | undefined } = {},
 ): Promise<InferSelectModel<TTable>[]> {
   if (ids.length === 0) return [];
   const results: InferSelectModel<TTable>[] = [];
@@ -205,13 +205,13 @@ export async function pgUpsert<TTable extends PgTable>(
   db: PgExecutor,
   table: TTable,
   rows: readonly InferInsertModel<TTable>[],
-  options: PgUpsertOptions<TTable> & { returning?: true },
+  options: PgUpsertOptions<TTable> & { returning?: true | undefined },
 ): Promise<InferSelectModel<TTable>[]>;
 export async function pgUpsert<TTable extends PgTable>(
   db: PgExecutor,
   table: TTable,
   rows: readonly InferInsertModel<TTable>[],
-  options: PgUpsertOptions<TTable> & { returning?: boolean },
+  options: PgUpsertOptions<TTable> & { returning?: boolean | undefined },
 ): Promise<InferSelectModel<TTable>[] | number> {
   const shouldReturn = options.returning !== false;
   if (rows.length === 0) return shouldReturn ? [] : 0;
@@ -258,12 +258,12 @@ export async function pgUpdateMany<TTable extends PgTable>(
 export async function pgUpdateMany<TTable extends PgTable>(
   db: PgExecutor,
   table: TTable,
-  options: PgUpdateManyBaseOptions<TTable> & { returning?: false },
+  options: PgUpdateManyBaseOptions<TTable> & { returning?: false | undefined },
 ): Promise<number>;
 export async function pgUpdateMany<TTable extends PgTable>(
   db: PgExecutor,
   table: TTable,
-  options: PgUpdateManyBaseOptions<TTable> & { returning?: boolean },
+  options: PgUpdateManyBaseOptions<TTable> & { returning?: boolean | undefined },
 ): Promise<number | InferSelectModel<TTable>[]> {
   if (Object.keys(options.set).length === 0) return options.returning ? [] : 0;
 
@@ -305,7 +305,7 @@ export async function pgDeleteByIds<TTable extends PgTable, TId>(
   table: TTable,
   idColumn: Column,
   ids: readonly TId[],
-  options: { where?: SQL; chunkSize?: number } = {},
+  options: { where?: SQL | undefined; chunkSize?: number | undefined } = {},
 ): Promise<number> {
   if (ids.length === 0) return 0;
   const chunks = prepareIdChunks(ids, options.chunkSize, PG_SAFE_BIND_PARAMS);

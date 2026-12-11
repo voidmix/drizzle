@@ -14,16 +14,16 @@ export interface PgMigrateOptions {
   /** Path to Drizzle Kit v1 migrations directory (`<timestamp>_<name>/migration.sql` subdirectories). */
   migrationsFolder: string;
   /** Custom migrations tracking table name (default: `"__drizzle_migrations"`). */
-  migrationsTable?: string;
+  migrationsTable?: string | undefined;
   /** Custom migrations tracking schema name (default: `"drizzle"`). */
-  migrationsSchema?: string;
+  migrationsSchema?: string | undefined;
   /**
    * Acquire a PostgreSQL session advisory lock before running migrations so concurrent multi-replica
    * startups serialize safely instead of racing (default: `true`; pass a string for a custom lock key).
    */
-  advisoryLock?: boolean | string;
+  advisoryLock?: boolean | string | undefined;
   /** Run a `SELECT 1` liveness probe after migrations complete (default: `false`). */
-  verifyConnection?: boolean;
+  verifyConnection?: boolean | undefined;
 }
 
 export interface PgMigrateResult {
@@ -37,21 +37,21 @@ export interface CreatePgClientOptions<TRelations extends AnyRelations = EmptyRe
   /** Connection string (e.g. `process.env.DATABASE_URL`). */
   url: string;
   /** Max pooled connections (default: 10). */
-  maxConnections?: number;
+  maxConnections?: number | undefined;
   /** Idle connection timeout in seconds (default: 20). */
-  idleTimeoutSeconds?: number;
+  idleTimeoutSeconds?: number | undefined;
   /** Connect timeout in seconds (default: 10). */
-  connectTimeoutSeconds?: number;
+  connectTimeoutSeconds?: number | undefined;
   /** Enable prepared statements (default: true; set false for PgBouncer transaction pooling). */
-  prepare?: boolean;
+  prepare?: boolean | undefined;
   /** Additional raw postgres.js options. */
-  postgresOptions?: Options<Record<string, PostgresType>>;
+  postgresOptions?: Options<Record<string, PostgresType>> | undefined;
   /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
-  relations?: TRelations;
+  relations?: TRelations | undefined;
   /** Optional Drizzle query logger. */
-  logger?: DrizzlePgConfig<TRelations>["logger"];
+  logger?: DrizzlePgConfig<TRelations>["logger"] | undefined;
   /** Additional Drizzle PostgreSQL config overrides (`jit`, `paramsInErrors`, `codecs`). */
-  drizzleConfig?: Omit<DrizzlePgConfig<TRelations>, "relations" | "logger">;
+  drizzleConfig?: Omit<DrizzlePgConfig<TRelations>, "relations" | "logger"> | undefined;
 }
 
 export interface PgClient<TRelations extends AnyRelations = EmptyRelations> {

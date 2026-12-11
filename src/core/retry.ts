@@ -3,13 +3,13 @@ import { isRetryableDbError } from "./errors.js";
 
 export interface DbRetryOptions {
   /** Maximum attempts including the initial try (default: 3). */
-  maxAttempts?: number;
+  maxAttempts?: number | undefined;
   /** Initial backoff delay in milliseconds (default: 40). */
-  baseDelayMs?: number;
+  baseDelayMs?: number | undefined;
   /** Maximum backoff delay in milliseconds (default: 1000). */
-  maxDelayMs?: number;
+  maxDelayMs?: number | undefined;
   /** Optional custom predicate; defaults to `isRetryableDbError`. */
-  shouldRetry?: (error: unknown, attempt: number) => boolean;
+  shouldRetry?: ((error: unknown, attempt: number) => boolean) | undefined;
 }
 
 function sleep(ms: number): Promise<void> {

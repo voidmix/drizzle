@@ -2,11 +2,11 @@ import type { CacheSetOptions, CacheStore } from "./store.js";
 
 export interface MemoryCacheOptions {
   /** Maximum number of entries retained before LRU eviction (default: 1000). */
-  maxEntries?: number;
+  maxEntries?: number | undefined;
   /** Default TTL in milliseconds when not specified per `set()` (default: 60_000). */
-  defaultTtlMs?: number;
+  defaultTtlMs?: number | undefined;
   /** Optional clock provider in ms for deterministic testing (default: `Date.now`). */
-  now?: () => number;
+  now?: (() => number) | undefined;
 }
 
 export interface MemoryCacheStats {

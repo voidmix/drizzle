@@ -10,9 +10,9 @@ export type SortInputItem =
 
 export interface ResolveOrderByOptions {
   /** Fallback `ORDER BY` expressions used when input is empty or contains no allowed columns. */
-  fallback?: SQL | readonly SQL[];
+  fallback?: SQL | readonly SQL[] | undefined;
   /** When true, throws an Error on unknown/unlisted sort fields instead of ignoring them (default: false). */
-  strict?: boolean;
+  strict?: boolean | undefined;
 }
 
 function parseSortItem(item: SortInputItem): { field: string; direction: SortDirection } | null {
