@@ -18,6 +18,10 @@ export interface CreateSqliteClientOptions<TRelations extends AnyRelations = Emp
   busyTimeoutMs?: number;
   /** Synchronous pragma level (default: "NORMAL" when WAL is enabled). */
   synchronous?: "OFF" | "NORMAL" | "FULL" | "EXTRA";
+  /** Keep SQLite temporary tables and indices in memory (`PRAGMA temp_store = MEMORY;`, default: true). */
+  tempStoreMemory?: boolean;
+  /** Optional SQLite page cache budget in KiB (`PRAGMA cache_size = -<KiB>;`, e.g. `64000` for ~64MB). */
+  cacheSizeKb?: number;
   /** POSIX mode for auto-created parent directories (default: 0o700). */
   dirMode?: number;
   /** Open read-only (default: false). */
@@ -95,6 +99,20 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
         throw new Error(`Invalid SQLite synchronous PRAGMA mode: "${String(syncMode)}"`);
       }
       raw.exec(`PRAGMA synchronous = ${syncMode};`);
+    }
+    if (options.tempStoreMemory ?? true) {
+      raw.exec("PRAGMA temp_store = MEMORY;");
+    }
+    if (options.cacheSizeKb !== undefined) {
+      if (
+        typeof options.cacheSizeKb !== "number" ||
+        !Number.isFinite(options.cacheSizeKb) ||
+        options.cacheSizeKb <= 0
+      ) {
+        raw.close();
+        throw new Error(`Invalid SQLite cacheSizeKb: ${String(options.cacheSizeKb)}`);
+      }
+      raw.exec(`PRAGMA cache_size = -${Math.floor(options.cacheSizeKb)};`);
     }
   }
 

@@ -15,6 +15,7 @@ import {
   type CursorPage,
   type OffsetPage,
 } from "../core/pagination.js";
+import { extractAffectedRowCount } from "../core/rows.js";
 import { resolveTableColumnKey } from "../sql/columns.js";
 import { whereAll } from "../sql/conditions.js";
 import type { KeysetColumnSpec } from "../sql/cursor.js";
@@ -107,7 +108,11 @@ export interface PgRepository<TTable extends PgTable, TId = string> {
   ): Promise<{ insertedChunks: number; totalRows: number }>;
   upsert(
     rows: readonly InferInsertModel<TTable>[],
-    options?: Partial<PgUpsertOptions<TTable>>,
+    options: Partial<PgUpsertOptions<TTable>> & { returning: false },
+  ): Promise<number>;
+  upsert(
+    rows: readonly InferInsertModel<TTable>[],
+    options?: Partial<PgUpsertOptions<TTable>> & { returning?: true },
   ): Promise<InferSelectModel<TTable>[]>;
   updateById(
     id: TId,
@@ -305,7 +310,10 @@ export function createPgRepository<
             : rows;
         return pgBatchInsert(executor, table, stampedRows, batchOpts);
       },
-      upsert(rows, upsertOpts = {}) {
+      upsert(
+        rows: readonly TInsert[],
+        upsertOpts: Partial<PgUpsertOptions<TTable>> & { returning?: boolean } = {},
+      ): Promise<never> {
         const stampedRows =
           createdAtKey || updatedAtKey
             ? rows.map((row) => stampInsertTimestamps(row as Record<string, unknown>) as TInsert)
@@ -314,7 +322,10 @@ export function createPgRepository<
           target: upsertOpts.target ?? options.idColumn,
           excludeFromUpdate: upsertOpts.excludeFromUpdate ?? defaultUpsertExclude,
           ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
-        });
+          ...(upsertOpts.returning === false
+            ? { returning: false as const }
+            : { returning: true as const }),
+        } as never) as Promise<never>;
       },
       async updateById(
         id: TId,
@@ -364,11 +375,10 @@ export function createPgRepository<
         } as never) as Promise<never>;
       },
       async deleteById(id: TId): Promise<boolean> {
-        const rows = await executor
-          .delete(table)
-          .where(eq(options.idColumn, id))
-          .returning({ id: options.idColumn });
-        return rows.length > 0;
+        const count = extractAffectedRowCount(
+          await executor.delete(table).where(eq(options.idColumn, id)),
+        );
+        return count > 0;
       },
       deleteByIds(ids: readonly TId[], delOpts?: { chunkSize?: number }) {
         return pgDeleteByIds(executor, table, options.idColumn, ids, delOpts);

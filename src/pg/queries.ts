@@ -15,6 +15,7 @@ import {
   encodeCursor,
   type CursorPage,
 } from "../core/pagination.js";
+import { extractAffectedRowCount } from "../core/rows.js";
 import { conflictUpdateColumns } from "../sql/columns.js";
 import { whereAll } from "../sql/conditions.js";
 import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
@@ -166,6 +167,7 @@ export interface PgBatchInsertOptions {
 
 /**
  * Inserts rows in safely sized chunks (respecting PostgreSQL's 65,535 bind parameter limit).
+ * Skips redundant BEGIN/COMMIT transaction round-trips when all rows fit in a single chunk.
  */
 export async function pgBatchInsert<TTable extends PgTable>(
   db: PgExecutor,
@@ -180,16 +182,24 @@ export async function pgBatchInsert<TTable extends PgTable>(
   const chunkSize = options.chunkSize ?? computeSafeBatchSize(colCount, PG_SAFE_BIND_PARAMS);
   const chunks = chunkArray(rows, chunkSize);
 
-  await db.transaction(async (tx) => {
-    for (const chunk of chunks) {
-      const insert = tx.insert(table).values(chunk as never);
-      if (options.onConflictDoNothing) {
-        await insert.onConflictDoNothing();
-      } else {
-        await insert;
-      }
+  const insertChunk = async (exec: PgExecutor, chunk: readonly InferInsertModel<TTable>[]) => {
+    const insert = exec.insert(table).values(chunk as never);
+    if (options.onConflictDoNothing) {
+      await insert.onConflictDoNothing();
+    } else {
+      await insert;
     }
-  });
+  };
+
+  if (chunks.length === 1) {
+    await insertChunk(db, chunks[0]!);
+  } else {
+    await db.transaction(async (tx) => {
+      for (const chunk of chunks) {
+        await insertChunk(tx, chunk);
+      }
+    });
+  }
 
   return { insertedChunks: chunks.length, totalRows: rows.length };
 }
@@ -202,37 +212,74 @@ export interface PgUpsertOptions<TTable extends PgTable> {
 
 /**
  * Performs single or bulk PostgreSQL upsert (`ON CONFLICT DO UPDATE`) updating all non-excluded columns.
+ * Pass `returning: false` for bulk sync workloads to avoid serializing all rows over the wire.
  */
 export async function pgUpsert<TTable extends PgTable>(
   db: PgExecutor,
   table: TTable,
   rows: readonly InferInsertModel<TTable>[],
-  options: PgUpsertOptions<TTable>,
-): Promise<InferSelectModel<TTable>[]> {
-  if (rows.length === 0) return [];
+  options: PgUpsertOptions<TTable> & { returning: false },
+): Promise<number>;
+export async function pgUpsert<TTable extends PgTable>(
+  db: PgExecutor,
+  table: TTable,
+  rows: readonly InferInsertModel<TTable>[],
+  options: PgUpsertOptions<TTable> & { returning?: true },
+): Promise<InferSelectModel<TTable>[]>;
+export async function pgUpsert<TTable extends PgTable>(
+  db: PgExecutor,
+  table: TTable,
+  rows: readonly InferInsertModel<TTable>[],
+  options: PgUpsertOptions<TTable> & { returning?: boolean },
+): Promise<InferSelectModel<TTable>[] | number> {
+  const shouldReturn = options.returning !== false;
+  if (rows.length === 0) return shouldReturn ? [] : 0;
+
   const colCount = Object.keys(getTableColumns(table)).length;
   const chunkSize = options.chunkSize ?? computeSafeBatchSize(colCount, PG_SAFE_BIND_PARAMS);
   const chunks = chunkArray(rows, chunkSize);
   const setColumns = conflictUpdateColumns(table, options.excludeFromUpdate ?? []);
   const hasUpdateColumns = Object.keys(setColumns).length > 0;
 
-  const returned: InferSelectModel<TTable>[] = [];
+  const execChunk = async (
+    exec: PgExecutor,
+    chunk: readonly InferInsertModel<TTable>[],
+  ): Promise<InferSelectModel<TTable>[] | number> => {
+    const baseInsert = exec.insert(table).values(chunk as never);
+    const conflictQuery = hasUpdateColumns
+      ? baseInsert.onConflictDoUpdate({
+          target: options.target,
+          set: setColumns as never,
+        })
+      : baseInsert.onConflictDoNothing({ target: options.target });
+
+    if (shouldReturn) {
+      return (await conflictQuery.returning()) as unknown as InferSelectModel<TTable>[];
+    }
+    return extractAffectedRowCount(await conflictQuery);
+  };
+
+  if (chunks.length === 1) {
+    return execChunk(db, chunks[0]!);
+  }
+
+  if (shouldReturn) {
+    const returned: InferSelectModel<TTable>[] = [];
+    await db.transaction(async (tx) => {
+      for (const chunk of chunks) {
+        returned.push(...((await execChunk(tx, chunk)) as InferSelectModel<TTable>[]));
+      }
+    });
+    return returned;
+  }
+
+  let affected = 0;
   await db.transaction(async (tx) => {
     for (const chunk of chunks) {
-      const baseInsert = tx.insert(table).values(chunk as never);
-      const batch = (await (
-        hasUpdateColumns
-          ? baseInsert.onConflictDoUpdate({
-              target: options.target,
-              set: setColumns as never,
-            })
-          : baseInsert.onConflictDoNothing({ target: options.target })
-      ).returning()) as unknown as InferSelectModel<TTable>[];
-      returned.push(...batch);
+      affected += (await execChunk(tx, chunk)) as number;
     }
   });
-
-  return returned;
+  return affected;
 }
 
 export interface PgUpdateManyBaseOptions<TTable extends PgTable> {
@@ -294,12 +341,12 @@ export async function pgUpdateMany<TTable extends PgTable>(
           .where(effectiveWhere)
           .returning()) as unknown as InferSelectModel<TTable>[];
       }
-      const rows = await tx
-        .update(table)
-        .set(options.set as never)
-        .where(effectiveWhere)
-        .returning({ _updated: sql<number>`1` });
-      return rows.length;
+      return extractAffectedRowCount(
+        await tx
+          .update(table)
+          .set(options.set as never)
+          .where(effectiveWhere),
+      );
     });
   }
 
@@ -311,12 +358,12 @@ export async function pgUpdateMany<TTable extends PgTable>(
       .returning()) as unknown as InferSelectModel<TTable>[];
   }
 
-  const rows = await db
-    .update(table)
-    .set(options.set as never)
-    .where(options.where)
-    .returning({ _updated: sql<number>`1` });
-  return rows.length;
+  return extractAffectedRowCount(
+    await db
+      .update(table)
+      .set(options.set as never)
+      .where(options.where),
+  );
 }
 
 export async function pgDeleteByIds<TTable extends PgTable, TId>(
@@ -331,15 +378,19 @@ export async function pgDeleteByIds<TTable extends PgTable, TId>(
   const chunkSize = options.chunkSize ?? PG_SAFE_BIND_PARAMS;
   const chunks = chunkArray(uniqueIds, chunkSize);
 
+  const deleteChunk = async (exec: PgExecutor, chunk: readonly TId[]) => {
+    const condition = whereAll(inArray(idColumn, chunk as never[]), options.where);
+    return extractAffectedRowCount(await exec.delete(table).where(condition));
+  };
+
+  if (chunks.length === 1) {
+    return deleteChunk(db, chunks[0]!);
+  }
+
   let deleted = 0;
   await db.transaction(async (tx) => {
     for (const chunk of chunks) {
-      const condition = whereAll(inArray(idColumn, chunk as never[]), options.where);
-      const rows = await tx
-        .delete(table)
-        .where(condition)
-        .returning({ _deleted: sql<number>`1` });
-      deleted += rows.length;
+      deleted += await deleteChunk(tx, chunk);
     }
   });
   return deleted;
@@ -350,9 +401,5 @@ export async function pgDeleteWhere<TTable extends PgTable>(
   table: TTable,
   where: SQL,
 ): Promise<number> {
-  const rows = await db
-    .delete(table)
-    .where(where)
-    .returning({ _deleted: sql<number>`1` });
-  return rows.length;
+  return extractAffectedRowCount(await db.delete(table).where(where));
 }

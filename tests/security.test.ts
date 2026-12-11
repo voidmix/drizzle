@@ -7,6 +7,7 @@ import {
   buildKeysetCursor,
   chunkArray,
   computeSafeBatchSize,
+  extractAffectedRowCount,
   isRetryableDbError,
   normalizeDbError,
   resolveOrderBy,
@@ -123,6 +124,89 @@ test("createSqliteClient rejects injected PRAGMA synchronous or invalid busyTime
   assert.throws(() =>
     createSqliteClient({ path: ":memory:", busyTimeoutMs: Number.POSITIVE_INFINITY }),
   );
+  assert.throws(() => createSqliteClient({ path: ":memory:", cacheSizeKb: 0 }));
+  assert.throws(() => createSqliteClient({ path: ":memory:", cacheSizeKb: Number.NaN }));
+});
+
+test("performance optimizations: extractAffectedRowCount, upsert returning:false, single-chunk fast path, and SQLite PRAGMAs", async () => {
+  // Driver-native affected row count extraction (including postgres.js RowList array subclass)
+  const pgJsRowList = Object.assign([], { count: 42 });
+  assert.equal(extractAffectedRowCount(pgJsRowList), 42);
+  assert.equal(extractAffectedRowCount({ affectedRows: 7, rowCount: 7 }), 7);
+  assert.equal(extractAffectedRowCount({ changes: 9n }), 9);
+  assert.equal(extractAffectedRowCount(null), 0);
+
+  // SQLite tempStoreMemory & cacheSizeKb PRAGMAs
+  const tunedSq = createSqliteClient({
+    path: ":memory:",
+    tempStoreMemory: true,
+    cacheSizeKb: 16000,
+  });
+  try {
+    const tempStore = tunedSq.raw.prepare("PRAGMA temp_store;").get() as { temp_store: number };
+    const cacheSize = tunedSq.raw.prepare("PRAGMA cache_size;").get() as { cache_size: number };
+    assert.equal(tempStore.temp_store, 2); // 2 = MEMORY
+    assert.equal(cacheSize.cache_size, -16000);
+
+    tunedSq.raw.exec(
+      "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0);",
+    );
+
+    // Single-chunk batchInsert skips transaction overhead; multi-chunk uses transaction
+    let txCalls = 0;
+    const spiedClient = {
+      db: tunedSq.db,
+      transaction<T>(fn: () => T): T {
+        txCalls += 1;
+        return tunedSq.transaction(fn);
+      },
+    };
+    const sqRepo = createSqliteRepository(spiedClient, sqItems, { idColumn: sqItems.id });
+    sqRepo.batchInsert([
+      { id: "a1", name: "A1", score: 1 },
+      { id: "a2", name: "A2", score: 2 },
+    ]);
+    assert.equal(txCalls, 0);
+
+    sqRepo.batchInsert(
+      [
+        { id: "a3", name: "A3", score: 3 },
+        { id: "a4", name: "A4", score: 4 },
+      ],
+      { chunkSize: 1 },
+    );
+    assert.equal(txCalls, 1);
+
+    // returning: false returns affected count directly without row materialization
+    const sqAffected = sqRepo.upsert(
+      [
+        { id: "a1", name: "A1_v2", score: 10 },
+        { id: "a5", name: "A5", score: 5 },
+      ],
+      { returning: false },
+    );
+    assert.equal(sqAffected, 2);
+  } finally {
+    tunedSq.close();
+  }
+
+  // PG upsert returning: false returns numeric affected count
+  const pg = await createTestPg({
+    ddl: "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0);",
+  });
+  try {
+    const pgRepo = createPgRepository(pg.db, pgItems, { idColumn: pgItems.id });
+    const count = await pgRepo.upsert(
+      [
+        { id: "p1", name: "P1", score: 1 },
+        { id: "p2", name: "P2", score: 2 },
+      ],
+      { returning: false },
+    );
+    assert.equal(count, 2);
+  } finally {
+    await pg.close();
+  }
 });
 
 test("resolveOrderBy enforces strict column whitelisting and blocks dynamic ORDER BY injection", async () => {

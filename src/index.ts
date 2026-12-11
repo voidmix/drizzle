@@ -21,7 +21,7 @@ export {
   type OffsetPage,
 } from "./core/pagination.js";
 export { withDbRetry, type DbRetryOptions } from "./core/retry.js";
-export { assertSingleRow, firstOrNull, nowIso } from "./core/rows.js";
+export { assertSingleRow, extractAffectedRowCount, firstOrNull, nowIso } from "./core/rows.js";
 export {
   abs,
   buildKeysetCursor,

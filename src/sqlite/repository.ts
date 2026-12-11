@@ -15,6 +15,7 @@ import {
   type CursorPage,
   type OffsetPage,
 } from "../core/pagination.js";
+import { extractAffectedRowCount } from "../core/rows.js";
 import { resolveTableColumnKey } from "../sql/columns.js";
 import { whereAll } from "../sql/conditions.js";
 import type { KeysetColumnSpec } from "../sql/cursor.js";
@@ -108,7 +109,11 @@ export interface SqliteRepository<TTable extends SQLiteTable, TId = string> {
   ): { insertedChunks: number; totalRows: number };
   upsert(
     rows: readonly InferInsertModel<TTable>[],
-    options?: Partial<SqliteUpsertOptions<TTable>>,
+    options: Partial<SqliteUpsertOptions<TTable>> & { returning: false },
+  ): number;
+  upsert(
+    rows: readonly InferInsertModel<TTable>[],
+    options?: Partial<SqliteUpsertOptions<TTable>> & { returning?: true },
   ): InferSelectModel<TTable>[];
   updateById(
     id: TId,
@@ -307,7 +312,10 @@ export function createSqliteRepository<
             : rows;
         return sqliteBatchInsert(client, table, stampedRows, batchOpts);
       },
-      upsert(rows, upsertOpts = {}) {
+      upsert(
+        rows: readonly TInsert[],
+        upsertOpts: Partial<SqliteUpsertOptions<TTable>> & { returning?: boolean } = {},
+      ): never {
         const stampedRows =
           createdAtKey || updatedAtKey
             ? rows.map((row) => stampInsertTimestamps(row as Record<string, unknown>) as TInsert)
@@ -316,7 +324,10 @@ export function createSqliteRepository<
           target: upsertOpts.target ?? options.idColumn,
           excludeFromUpdate: upsertOpts.excludeFromUpdate ?? defaultUpsertExclude,
           ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
-        });
+          ...(upsertOpts.returning === false
+            ? { returning: false as const }
+            : { returning: true as const }),
+        } as never) as never;
       },
       updateById(id: TId, patch: Partial<TInsert>, readOpts?: SqliteReadOptions): TSelect | null {
         const stamped = stampUpdatedAt(patch as Record<string, unknown>);
@@ -363,12 +374,10 @@ export function createSqliteRepository<
         } as never) as never;
       },
       deleteById(id: TId): boolean {
-        const rows = client.db
-          .delete(table)
-          .where(eq(options.idColumn, id))
-          .returning({ id: options.idColumn })
-          .all();
-        return rows.length > 0;
+        const count = extractAffectedRowCount(
+          client.db.delete(table).where(eq(options.idColumn, id)).run(),
+        );
+        return count > 0;
       },
       deleteByIds(ids: readonly TId[], delOpts?: { chunkSize?: number }): number {
         return sqliteDeleteByIds(client, table, options.idColumn, ids, delOpts);

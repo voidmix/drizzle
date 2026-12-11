@@ -15,6 +15,7 @@ import {
   encodeCursor,
   type CursorPage,
 } from "../core/pagination.js";
+import { extractAffectedRowCount } from "../core/rows.js";
 import { conflictUpdateColumns } from "../sql/columns.js";
 import { whereAll } from "../sql/conditions.js";
 import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
@@ -165,7 +166,7 @@ export interface SqliteBatchInsertOptions {
 }
 
 /**
- * Inserts rows in safely sized chunks inside a single synchronous SQLite transaction.
+ * Inserts rows in safely sized chunks. Skips redundant BEGIN/COMMIT when all rows fit in one chunk.
  */
 export function sqliteBatchInsert<TTable extends SQLiteTable>(
   client: SqliteTransactionClient,
@@ -180,16 +181,24 @@ export function sqliteBatchInsert<TTable extends SQLiteTable>(
   const chunkSize = options.chunkSize ?? computeSafeBatchSize(colCount, SQLITE_SAFE_BIND_PARAMS);
   const chunks = chunkArray(rows, chunkSize);
 
-  client.transaction(() => {
-    for (const chunk of chunks) {
-      const insert = client.db.insert(table).values(chunk as never);
-      if (options.onConflictDoNothing) {
-        insert.onConflictDoNothing().run();
-      } else {
-        insert.run();
-      }
+  const insertChunk = (chunk: readonly InferInsertModel<TTable>[]) => {
+    const insert = client.db.insert(table).values(chunk as never);
+    if (options.onConflictDoNothing) {
+      insert.onConflictDoNothing().run();
+    } else {
+      insert.run();
     }
-  });
+  };
+
+  if (chunks.length === 1) {
+    insertChunk(chunks[0]!);
+  } else {
+    client.transaction(() => {
+      for (const chunk of chunks) {
+        insertChunk(chunk);
+      }
+    });
+  }
 
   return { insertedChunks: chunks.length, totalRows: rows.length };
 }
@@ -201,39 +210,74 @@ export interface SqliteUpsertOptions<TTable extends SQLiteTable> {
 }
 
 /**
- * Performs single or bulk SQLite upsert (`ON CONFLICT DO UPDATE`) inside a synchronous transaction.
+ * Performs single or bulk SQLite upsert (`ON CONFLICT DO UPDATE`).
+ * Pass `returning: false` for bulk sync workloads to avoid materializing returned rows.
  */
 export function sqliteUpsert<TTable extends SQLiteTable>(
   client: SqliteTransactionClient,
   table: TTable,
   rows: readonly InferInsertModel<TTable>[],
-  options: SqliteUpsertOptions<TTable>,
-): InferSelectModel<TTable>[] {
-  if (rows.length === 0) return [];
+  options: SqliteUpsertOptions<TTable> & { returning: false },
+): number;
+export function sqliteUpsert<TTable extends SQLiteTable>(
+  client: SqliteTransactionClient,
+  table: TTable,
+  rows: readonly InferInsertModel<TTable>[],
+  options: SqliteUpsertOptions<TTable> & { returning?: true },
+): InferSelectModel<TTable>[];
+export function sqliteUpsert<TTable extends SQLiteTable>(
+  client: SqliteTransactionClient,
+  table: TTable,
+  rows: readonly InferInsertModel<TTable>[],
+  options: SqliteUpsertOptions<TTable> & { returning?: boolean },
+): InferSelectModel<TTable>[] | number {
+  const shouldReturn = options.returning !== false;
+  if (rows.length === 0) return shouldReturn ? [] : 0;
+
   const colCount = Object.keys(getTableColumns(table)).length;
   const chunkSize = options.chunkSize ?? computeSafeBatchSize(colCount, SQLITE_SAFE_BIND_PARAMS);
   const chunks = chunkArray(rows, chunkSize);
   const setColumns = conflictUpdateColumns(table, options.excludeFromUpdate ?? []);
   const hasUpdateColumns = Object.keys(setColumns).length > 0;
 
-  const returned: InferSelectModel<TTable>[] = [];
+  const execChunk = (
+    chunk: readonly InferInsertModel<TTable>[],
+  ): InferSelectModel<TTable>[] | number => {
+    const baseInsert = client.db.insert(table).values(chunk as never);
+    const conflictQuery = hasUpdateColumns
+      ? baseInsert.onConflictDoUpdate({
+          target: options.target,
+          set: setColumns as never,
+        })
+      : baseInsert.onConflictDoNothing({ target: options.target });
+
+    if (shouldReturn) {
+      return conflictQuery.returning().all() as unknown as InferSelectModel<TTable>[];
+    }
+    return extractAffectedRowCount(conflictQuery.run());
+  };
+
+  if (chunks.length === 1) {
+    return execChunk(chunks[0]!);
+  }
+
+  if (shouldReturn) {
+    const returned: InferSelectModel<TTable>[] = [];
+    client.transaction(() => {
+      for (const chunk of chunks) {
+        returned.push(...(execChunk(chunk) as InferSelectModel<TTable>[]));
+      }
+    });
+    return returned;
+  }
+
+  let affected = 0;
   client.transaction(() => {
     for (const chunk of chunks) {
-      const baseInsert = client.db.insert(table).values(chunk as never);
-      const batch = (hasUpdateColumns
-        ? baseInsert.onConflictDoUpdate({
-            target: options.target,
-            set: setColumns as never,
-          })
-        : baseInsert.onConflictDoNothing({ target: options.target })
-      )
-        .returning()
-        .all() as unknown as InferSelectModel<TTable>[];
-      returned.push(...batch);
+      affected += execChunk(chunk) as number;
     }
   });
-
-  return returned;
+  return affected;
 }
 
 export interface SqliteUpdateManyBaseOptions<TTable extends SQLiteTable> {
@@ -298,13 +342,13 @@ export function sqliteUpdateMany<TTable extends SQLiteTable>(
         .all() as unknown as InferSelectModel<TTable>[];
     }
 
-    const rows = client.db
-      .update(table)
-      .set(options.set as never)
-      .where(effectiveWhere)
-      .returning({ _updated: sql<number>`1` })
-      .all();
-    return rows.length;
+    return extractAffectedRowCount(
+      client.db
+        .update(table)
+        .set(options.set as never)
+        .where(effectiveWhere)
+        .run(),
+    );
   });
 }
 
@@ -320,16 +364,19 @@ export function sqliteDeleteByIds<TTable extends SQLiteTable, TId>(
   const chunkSize = options.chunkSize ?? SQLITE_SAFE_BIND_PARAMS;
   const chunks = chunkArray(uniqueIds, chunkSize);
 
+  const deleteChunk = (chunk: readonly TId[]) => {
+    const condition = whereAll(inArray(idColumn, chunk as never[]), options.where);
+    return extractAffectedRowCount(client.db.delete(table).where(condition).run());
+  };
+
+  if (chunks.length === 1) {
+    return deleteChunk(chunks[0]!);
+  }
+
   let deleted = 0;
   client.transaction(() => {
     for (const chunk of chunks) {
-      const condition = whereAll(inArray(idColumn, chunk as never[]), options.where);
-      const rows = client.db
-        .delete(table)
-        .where(condition)
-        .returning({ _deleted: sql<number>`1` })
-        .all();
-      deleted += rows.length;
+      deleted += deleteChunk(chunk);
     }
   });
   return deleted;
@@ -340,10 +387,5 @@ export function sqliteDeleteWhere<TTable extends SQLiteTable>(
   table: TTable,
   where: SQL,
 ): number {
-  const rows = db
-    .delete(table)
-    .where(where)
-    .returning({ _deleted: sql<number>`1` })
-    .all();
-  return rows.length;
+  return extractAffectedRowCount(db.delete(table).where(where).run());
 }
