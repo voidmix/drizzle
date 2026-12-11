@@ -1,0 +1,28 @@
+src/core/rows.ts
+  h_f0766e80fd3864 16-40
+src/index.ts
+  h_f0766e80fd3864 24
+src/pg/queries.ts
+  h_f0766e80fd3864 18,170,185-190,192-202,215,221-237,244-276,279,282,344-349,361-366,381-389,393,404
+src/pg/repository.ts
+  h_f0766e80fd3864 18,111-115,313-316,325-328,378-381
+src/sqlite/client.ts
+  h_f0766e80fd3864 21-24,103-116
+src/sqlite/queries.ts
+  h_f0766e80fd3864 18,169,184-189,191-201,213-214,220-236,243-274,277,280,345-351,367-375,379,390
+src/sqlite/repository.ts
+  h_f0766e80fd3864 18,112-116,315-318,327-330,377-380
+tests/security.test.ts
+  h_f0766e80fd3864 10,127-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "7e865128cf4e30f94084cb8861d901c3d98d0598",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
