@@ -1,3 +1,5 @@
+import type { Promisable } from "type-fest";
+
 export type DbErrorCode =
   | "UNIQUE_VIOLATION"
   | "FOREIGN_KEY_VIOLATION"
@@ -70,9 +72,9 @@ export function orThrow<T>(
 ): Promise<T>;
 export function orThrow<T>(value: T | null | undefined, error?: string | (() => Error)): T;
 export function orThrow<T>(
-  value: T | null | undefined | Promise<T | null | undefined>,
+  value: Promisable<T | null | undefined>,
   error?: string | (() => Error),
-): T | Promise<T> {
+): Promisable<T> {
   if (
     value !== null &&
     typeof value === "object" &&

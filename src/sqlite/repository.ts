@@ -7,6 +7,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+import type { Simplify } from "type-fest";
 import { DbNotFoundError } from "../core/errors.js";
 import {
   buildOffsetPage,
@@ -64,7 +65,9 @@ export interface SqliteRepository<TTable extends SQLiteTable, TId = string> {
   /** Runs `fn` inside a synchronous SQLite transaction (supports nested savepoints). */
   inTransaction<T>(fn: (repo: this) => T): T;
   /** Extends the repository with custom domain methods (supports chaining). */
-  extend<TExtra extends Record<string, unknown>>(factory: (base: this) => TExtra): this & TExtra;
+  extend<TExtra extends Record<string, unknown>>(
+    factory: (base: this) => TExtra,
+  ): Simplify<this & TExtra>;
   findById(id: TId, options?: SqliteReadOptions): InferSelectModel<TTable> | null;
   findByIdOrThrow(
     id: TId,

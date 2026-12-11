@@ -21,6 +21,7 @@ export default defineConfig({
   clean: true,
   sourcemap: true,
   deps: {
+    onlyBundle: ["type-fest"],
     neverBundle: [
       "drizzle-orm",
       /^drizzle-orm\//,

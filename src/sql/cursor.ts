@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gt, lt, or, type Column, type SQL } from "drizzle-orm";
+import type { CursorPayload } from "../core/pagination.js";
 
 export type SortDirection = "asc" | "desc";
 
@@ -83,8 +84,8 @@ export function buildKeysetCursor(
 export function extractKeysetCursor(
   row: Record<string, unknown>,
   specs: readonly KeysetColumnSpec[],
-): Record<string, string | number | boolean | null> {
-  const payload: Record<string, string | number | boolean | null> = {};
+): CursorPayload {
+  const payload: CursorPayload = {};
   for (const spec of specs) {
     const raw = row[spec.key];
     if (raw instanceof Date) {

@@ -49,5 +49,6 @@ export {
   computeSafeBatchSize,
   toSql,
   type CompiledSql,
+  type InferSqlValue,
   type SqlCompilable,
 } from "./utils.js";

@@ -1,3 +1,7 @@
+import type { JsonPrimitive } from "type-fest";
+
+export type CursorPayload = Record<string, JsonPrimitive>;
+
 export interface LimitClampOptions {
   defaultLimit?: number;
   minLimit?: number;
@@ -29,16 +33,13 @@ export function clampLimit(limit: number | undefined, options: LimitClampOptions
   return Math.min(maxLimit, Math.max(minLimit, floored));
 }
 
-export function encodeCursor(payload: Record<string, string | number | boolean | null>): string {
+export function encodeCursor(payload: CursorPayload): string {
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
 
-export function decodeCursor<
-  T extends Record<string, string | number | boolean | null> = Record<
-    string,
-    string | number | boolean | null
-  >,
->(cursor: string | null | undefined): T | null {
+export function decodeCursor<T extends CursorPayload = CursorPayload>(
+  cursor: string | null | undefined,
+): T | null {
   if (!cursor) return null;
   try {
     const raw = Buffer.from(cursor, "base64url").toString("utf8");

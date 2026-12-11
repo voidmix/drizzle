@@ -1,3 +1,17 @@
+import type { Column, SQL } from "drizzle-orm";
+
+/**
+ * Infers the TypeScript value type produced by a Drizzle `Column` or typed `SQL<T>` expression.
+ */
+export type InferSqlValue<T> =
+  T extends SQL<infer TValue>
+    ? TValue
+    : T extends Column
+      ? T["_"]["notNull"] extends true
+        ? T["_"]["data"]
+        : T["_"]["data"] | null
+      : unknown;
+
 export interface CompiledSql {
   sql: string;
   params: unknown[];

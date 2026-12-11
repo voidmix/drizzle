@@ -4,6 +4,7 @@ export {
   sqliteInstr,
   sqliteJsonAgg,
   sqliteJsonObject,
+  type SqliteCastType,
 } from "./functions.js";
 export {
   sqliteBatchInsert,

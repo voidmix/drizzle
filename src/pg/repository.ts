@@ -7,6 +7,7 @@ import {
   type SQL,
 } from "drizzle-orm";
 import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
+import type { Simplify } from "type-fest";
 import { DbNotFoundError } from "../core/errors.js";
 import {
   buildOffsetPage,
@@ -63,7 +64,9 @@ export interface PgRepository<TTable extends PgTable, TId = string> {
   /** Returns a repository handle bound to the given Drizzle transaction. */
   withTx(tx: PgExecutor): this;
   /** Extends the repository with custom domain methods that preserve chaining & `withTx()`. */
-  extend<TExtra extends Record<string, unknown>>(factory: (base: this) => TExtra): this & TExtra;
+  extend<TExtra extends Record<string, unknown>>(
+    factory: (base: this) => TExtra,
+  ): Simplify<this & TExtra>;
   findById(id: TId, options?: PgReadOptions): Promise<InferSelectModel<TTable> | null>;
   findByIdOrThrow(
     id: TId,

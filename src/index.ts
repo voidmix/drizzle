@@ -16,6 +16,7 @@ export {
   decodeCursor,
   encodeCursor,
   type CursorPage,
+  type CursorPayload,
   type LimitClampOptions,
   type OffsetPage,
 } from "./core/pagination.js";
@@ -63,6 +64,7 @@ export {
   whereAny,
   type CaseWhenBranch,
   type CompiledSql,
+  type InferSqlValue,
   type KeysetColumnSpec,
   type ResolveOrderByOptions,
   type SortDirection,

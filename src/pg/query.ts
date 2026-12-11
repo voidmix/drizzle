@@ -9,6 +9,7 @@ export {
   pgJsonObject,
   pgRowToJson,
   pgUuidV7,
+  type PgCastType,
 } from "./functions.js";
 export {
   pgBatchInsert,

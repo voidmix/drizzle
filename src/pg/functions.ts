@@ -1,12 +1,32 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
+import type { LiteralUnion, Simplify } from "type-fest";
 import { escapeLikePattern } from "../sql/expressions.js";
-import { assertSafeSqlType } from "../sql/utils.js";
+import { assertSafeSqlType, type InferSqlValue } from "../sql/utils.js";
+
+export type PgCastType = LiteralUnion<
+  | "text"
+  | "varchar"
+  | "integer"
+  | "bigint"
+  | "numeric"
+  | "boolean"
+  | "uuid"
+  | "json"
+  | "jsonb"
+  | "timestamp"
+  | "timestamptz"
+  | "date"
+  | "double precision"
+  | "text[]"
+  | "integer[]",
+  string
+>;
 
 /**
  * Builds a typed PostgreSQL `CAST(expr AS <pgType>)` SQL expression.
  */
-export function pgCast<T = unknown>(expr: SQLWrapper, pgType: string): SQL<T> {
+export function pgCast<T = unknown>(expr: SQLWrapper, pgType: PgCastType): SQL<T> {
   const safeType = assertSafeSqlType(pgType);
   return sql<T>`CAST(${expr} AS ${sql.raw(safeType)})`;
 }
@@ -30,22 +50,22 @@ export function pgRowToJson<T = Record<string, unknown>>(
 }
 
 /**
- * Builds a typed PostgreSQL `jsonb_build_object(...)` SQL expression.
+ * Builds a typed PostgreSQL `jsonb_build_object(...)` SQL expression with inferred field value types.
  */
 export function pgJsonObject<TShape extends Record<string, SQLWrapper>>(
   shape: TShape,
-): SQL<{ [K in keyof TShape]: unknown }> {
+): SQL<Simplify<{ [K in keyof TShape]: InferSqlValue<TShape[K]> }>> {
   const entries = Object.entries(shape);
   if (entries.length === 0) {
-    return sql`'{}'::jsonb` as SQL<{ [K in keyof TShape]: unknown }>;
+    return sql`'{}'::jsonb` as SQL<Simplify<{ [K in keyof TShape]: InferSqlValue<TShape[K]> }>>;
   }
   const args: SQL[] = [];
   for (const [key, expr] of entries) {
     args.push(sql`CAST(${key} AS text)`, sql`${expr}`);
   }
-  return sql`jsonb_build_object(${sql.join(args, sql`, `)})` as SQL<{
-    [K in keyof TShape]: unknown;
-  }>;
+  return sql`jsonb_build_object(${sql.join(args, sql`, `)})` as SQL<
+    Simplify<{ [K in keyof TShape]: InferSqlValue<TShape[K]> }>
+  >;
 }
 
 /**

@@ -1,4 +1,5 @@
 import { getTableColumns, sql, type Column, type SQL, type Table } from "drizzle-orm";
+import type { Simplify } from "type-fest";
 
 export type TableColumnsMap<TTable extends Table> = TTable["_"]["columns"];
 
@@ -8,7 +9,7 @@ export type TableColumnsMap<TTable extends Table> = TTable["_"]["columns"];
 export function omitColumns<
   TTable extends Table,
   const TKeys extends readonly (keyof TableColumnsMap<TTable>)[],
->(table: TTable, keys: TKeys): Omit<TableColumnsMap<TTable>, TKeys[number]> {
+>(table: TTable, keys: TKeys): Simplify<Omit<TableColumnsMap<TTable>, TKeys[number]>> {
   const excluded = new Set<PropertyKey>(keys);
   const columns = getTableColumns(table) as Record<string, Column>;
   const result: Record<string, Column> = {};
@@ -17,7 +18,7 @@ export function omitColumns<
       result[key] = col;
     }
   }
-  return result as Omit<TableColumnsMap<TTable>, TKeys[number]>;
+  return result as Simplify<Omit<TableColumnsMap<TTable>, TKeys[number]>>;
 }
 
 /**
@@ -26,7 +27,7 @@ export function omitColumns<
 export function pickColumns<
   TTable extends Table,
   const TKeys extends readonly (keyof TableColumnsMap<TTable>)[],
->(table: TTable, keys: TKeys): Pick<TableColumnsMap<TTable>, TKeys[number]> {
+>(table: TTable, keys: TKeys): Simplify<Pick<TableColumnsMap<TTable>, TKeys[number]>> {
   const columns = getTableColumns(table) as Record<string, Column>;
   const result: Record<string, Column> = {};
   for (const key of keys) {
@@ -35,7 +36,7 @@ export function pickColumns<
       result[key as string] = col;
     }
   }
-  return result as Pick<TableColumnsMap<TTable>, TKeys[number]>;
+  return result as Simplify<Pick<TableColumnsMap<TTable>, TKeys[number]>>;
 }
 
 /**

@@ -1,3 +1,4 @@
+import type { Promisable } from "type-fest";
 import { isRetryableDbError } from "./errors.js";
 
 export interface DbRetryOptions {
@@ -20,7 +21,7 @@ function sleep(ms: number): Promise<void> {
  * with exponential backoff + jitter.
  */
 export async function withDbRetry<T>(
-  fn: (attempt: number) => Promise<T>,
+  fn: (attempt: number) => Promisable<T>,
   options: DbRetryOptions = {},
 ): Promise<T> {
   const maxAttempts = Math.max(1, options.maxAttempts ?? 3);
