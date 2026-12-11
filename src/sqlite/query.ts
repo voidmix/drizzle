@@ -13,6 +13,7 @@ export {
   sqliteDeleteWhere,
   sqliteExistsRow,
   sqliteFindByIds,
+  sqliteFindMany,
   sqliteFindManyAndCount,
   sqliteUpdateMany,
   sqliteUpsert,

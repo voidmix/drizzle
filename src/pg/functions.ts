@@ -41,8 +41,7 @@ export function pgJsonObject<TShape extends Record<string, SQLWrapper>>(
   }
   const args: SQL[] = [];
   for (const [key, expr] of entries) {
-    const escapedKey = key.replaceAll("'", "''");
-    args.push(sql.raw(`'${escapedKey}'`), sql`${expr}`);
+    args.push(sql`CAST(${key} AS text)`, sql`${expr}`);
   }
   return sql`jsonb_build_object(${sql.join(args, sql`, `)})` as SQL<{
     [K in keyof TShape]: unknown;

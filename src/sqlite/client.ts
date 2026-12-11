@@ -53,6 +53,8 @@ export interface SqliteClient<
   close(): void;
 }
 
+const VALID_SYNCHRONOUS_MODES = new Set(["OFF", "NORMAL", "FULL", "EXTRA"]);
+
 export function createSqliteClient<TRelations extends AnyRelations = EmptyRelations>(
   options: CreateSqliteClientOptions<TRelations>,
 ): SqliteClient<TRelations> {
@@ -79,11 +81,19 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
       raw.exec("PRAGMA foreign_keys = ON;");
     }
     const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
+    if (typeof busyTimeoutMs !== "number" || !Number.isFinite(busyTimeoutMs) || busyTimeoutMs < 0) {
+      raw.close();
+      throw new Error(`Invalid SQLite busyTimeoutMs: ${String(busyTimeoutMs)}`);
+    }
     if (busyTimeoutMs > 0) {
       raw.exec(`PRAGMA busy_timeout = ${Math.floor(busyTimeoutMs)};`);
     }
     const syncMode = options.synchronous ?? (useWal ? "NORMAL" : undefined);
-    if (syncMode) {
+    if (syncMode !== undefined) {
+      if (!VALID_SYNCHRONOUS_MODES.has(syncMode)) {
+        raw.close();
+        throw new Error(`Invalid SQLite synchronous PRAGMA mode: "${String(syncMode)}"`);
+      }
       raw.exec(`PRAGMA synchronous = ${syncMode};`);
     }
   }

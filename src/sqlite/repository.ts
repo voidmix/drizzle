@@ -25,6 +25,7 @@ import {
   sqliteDeleteWhere,
   sqliteExistsRow,
   sqliteFindByIds,
+  sqliteFindMany,
   sqliteFindManyAndCount,
   sqliteUpdateMany,
   sqliteUpsert,
@@ -247,11 +248,11 @@ export function createSqliteRepository<
       findMany(queryOpts = {}): TSelect[] {
         const { includeDeleted, where, ...rest } = queryOpts;
         const effectiveWhere = applySoftDeleteFilter(where, includeDeleted);
-        return sqliteFindManyAndCount(client.db, {
+        return sqliteFindMany(client.db, {
           table,
           ...rest,
           ...(effectiveWhere ? { where: effectiveWhere } : {}),
-        }).items;
+        });
       },
       paginate(pageOpts): OffsetPage<TSelect> {
         const page = Math.max(1, Math.floor(pageOpts.page));
@@ -315,10 +316,14 @@ export function createSqliteRepository<
         });
       },
       updateById(id: TId, patch: Partial<TInsert>, readOpts?: SqliteReadOptions): TSelect | null {
+        const stamped = stampUpdatedAt(patch as Record<string, unknown>);
+        if (Object.keys(stamped).length === 0) {
+          return base.findById(id, readOpts);
+        }
         const condition = applySoftDeleteFilter(eq(options.idColumn, id), readOpts?.includeDeleted);
         const rows = client.db
           .update(table)
-          .set(stampUpdatedAt(patch as Record<string, unknown>) as never)
+          .set(stamped as never)
           .where(condition)
           .returning()
           .all() as unknown as TSelect[];

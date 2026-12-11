@@ -175,7 +175,7 @@ export function normalizeDbError(error: unknown): NormalizedDbError {
         : undefined;
   const detail = typeof raw.detail === "string" ? raw.detail : undefined;
 
-  if (rawCode && rawCode in PG_CODE_MAP) {
+  if (rawCode && Object.hasOwn(PG_CODE_MAP, rawCode)) {
     const mapped = PG_CODE_MAP[rawCode]!;
     return {
       code: mapped.code,
@@ -188,7 +188,16 @@ export function normalizeDbError(error: unknown): NormalizedDbError {
       cause: error,
     };
   }
-  if (rawCode && (rawCode.startsWith("08") || rawCode === "57P01" || rawCode === "ECONNREFUSED")) {
+  if (
+    rawCode &&
+    (rawCode.startsWith("08") ||
+      rawCode === "53300" ||
+      rawCode === "57P01" ||
+      rawCode === "57P03" ||
+      rawCode === "ECONNREFUSED" ||
+      rawCode === "ECONNRESET" ||
+      rawCode === "ETIMEDOUT")
+  ) {
     return {
       code: "CONNECTION_ERROR",
       dialect: "postgresql",

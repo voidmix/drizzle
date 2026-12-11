@@ -61,24 +61,47 @@ export interface PgFindManyOptions<TTable extends PgTable> {
   offset?: number;
 }
 
+export async function pgFindMany<TTable extends PgTable>(
+  db: PgExecutor,
+  options: PgFindManyOptions<TTable>,
+): Promise<InferSelectModel<TTable>[]> {
+  const base = db.select().from(options.table as PgTable);
+  const filtered = options.where ? base.where(options.where) : base;
+  const orderList = normalizePgOrderBy(options.orderBy);
+  const ordered = orderList.length > 0 ? filtered.orderBy(...orderList) : filtered;
+  const limited =
+    options.limit !== undefined
+      ? ordered.limit(clampLimit(options.limit, { defaultLimit: 50, maxLimit: 10_000 }))
+      : ordered;
+  const offset =
+    options.offset !== undefined && Number.isFinite(options.offset)
+      ? Math.max(0, Math.floor(options.offset))
+      : undefined;
+  const finalQuery = offset !== undefined && offset > 0 ? limited.offset(offset) : limited;
+  return (await finalQuery) as unknown as InferSelectModel<TTable>[];
+}
+
 export async function pgFindManyAndCount<TTable extends PgTable>(
   db: PgExecutor,
   options: PgFindManyOptions<TTable>,
 ): Promise<{ items: InferSelectModel<TTable>[]; total: number }> {
   const limit = clampLimit(options.limit, { defaultLimit: 50, maxLimit: 500 });
-  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+  const offset = Number.isFinite(options.offset) ? Math.max(0, Math.floor(options.offset!)) : 0;
 
   const query = db.select().from(options.table as PgTable);
   const filtered = options.where ? query.where(options.where) : query;
   const orderList = normalizePgOrderBy(options.orderBy);
   const ordered = orderList.length > 0 ? filtered.orderBy(...orderList) : filtered;
 
-  const [rawItems, total] = await Promise.all([
-    ordered.limit(limit).offset(offset),
-    pgCountRows(db, options.table, options.where),
-  ]);
+  // Execute sequentially so callers inside single-connection transactions (pg/PGlite) never interleave.
+  const rawItems = await ordered.limit(limit).offset(offset);
+  const items = rawItems as unknown as InferSelectModel<TTable>[];
+  const total =
+    offset === 0 && items.length < limit
+      ? items.length
+      : await pgCountRows(db, options.table, options.where);
 
-  return { items: rawItems as unknown as InferSelectModel<TTable>[], total };
+  return { items, total };
 }
 
 export async function pgFindByIds<TTable extends PgTable, TId>(
@@ -236,42 +259,62 @@ export async function pgUpdateMany<TTable extends PgTable>(
   table: TTable,
   options: PgUpdateManyBaseOptions<TTable> & { returning?: boolean },
 ): Promise<number | InferSelectModel<TTable>[]> {
-  let effectiveWhere: SQL = options.where;
+  if (Object.keys(options.set).length === 0) {
+    return options.returning ? [] : 0;
+  }
 
   if (options.limit !== undefined) {
     if (!options.idColumn) {
       throw new Error("pgUpdateMany requires `idColumn` when `limit` is specified.");
     }
-    const cap = Math.max(0, Math.floor(options.limit));
+    const idColumn = options.idColumn;
+    const cap = Number.isFinite(options.limit) ? Math.max(0, Math.floor(options.limit)) : 0;
     if (cap === 0) {
       return options.returning ? [] : 0;
     }
-    const orderList = normalizePgOrderBy(options.orderBy);
-    const idQuery = db
-      .select({ id: options.idColumn })
-      .from(table as PgTable)
-      .where(options.where);
-    const orderedIds = orderList.length > 0 ? idQuery.orderBy(...orderList) : idQuery;
-    const targetRows = await orderedIds.limit(cap);
-    const ids = targetRows.map((r) => r.id);
-    if (ids.length === 0) {
-      return options.returning ? [] : 0;
-    }
-    effectiveWhere = inArray(options.idColumn, ids as never[]);
+
+    return db.transaction(async (tx) => {
+      const orderList = normalizePgOrderBy(options.orderBy);
+      const idQuery = tx
+        .select({ id: idColumn })
+        .from(table as PgTable)
+        .where(options.where);
+      const orderedIds = orderList.length > 0 ? idQuery.orderBy(...orderList) : idQuery;
+      const targetRows = await orderedIds.limit(cap);
+      const ids = targetRows.map((r) => r.id);
+      if (ids.length === 0) {
+        return options.returning ? [] : 0;
+      }
+      // Re-verify options.where inside the transaction to prevent TOCTOU updates.
+      const effectiveWhere = whereAll(inArray(idColumn, ids as never[]), options.where)!;
+      if (options.returning) {
+        return (await tx
+          .update(table)
+          .set(options.set as never)
+          .where(effectiveWhere)
+          .returning()) as unknown as InferSelectModel<TTable>[];
+      }
+      const rows = await tx
+        .update(table)
+        .set(options.set as never)
+        .where(effectiveWhere)
+        .returning({ _updated: sql<number>`1` });
+      return rows.length;
+    });
   }
 
   if (options.returning) {
     return (await db
       .update(table)
       .set(options.set as never)
-      .where(effectiveWhere)
+      .where(options.where)
       .returning()) as unknown as InferSelectModel<TTable>[];
   }
 
   const rows = await db
     .update(table)
     .set(options.set as never)
-    .where(effectiveWhere)
+    .where(options.where)
     .returning({ _updated: sql<number>`1` });
   return rows.length;
 }

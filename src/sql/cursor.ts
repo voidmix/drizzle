@@ -43,7 +43,7 @@ export function buildKeysetCursor(
   }
 
   for (const spec of specs) {
-    if (!(spec.key in cursorValues) || cursorValues[spec.key] === undefined) {
+    if (!Object.hasOwn(cursorValues, spec.key) || cursorValues[spec.key] === undefined) {
       return { where: undefined, orderBy };
     }
   }

@@ -1,0 +1,234 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { asc, eq } from "drizzle-orm";
+import { integer, pgTable, text } from "drizzle-orm/pg-core";
+import { integer as sqInt, sqliteTable, text as sqText } from "drizzle-orm/sqlite-core";
+import {
+  buildKeysetCursor,
+  chunkArray,
+  computeSafeBatchSize,
+  isRetryableDbError,
+  normalizeDbError,
+  resolveOrderBy,
+  toSql,
+} from "../src/index.js";
+import { createPgRepository, pgCast, pgJsonObject } from "../src/pg/query.js";
+import { createSqliteClient } from "../src/sqlite/client.js";
+import { createSqliteRepository, sqliteCast, sqliteJsonObject } from "../src/sqlite/query.js";
+import { createTestPg } from "../src/testing/pg.js";
+import { createTestSqlite } from "../src/testing/sqlite.js";
+
+const pgItems = pgTable("items", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  score: integer("score").notNull().default(0),
+});
+
+const sqItems = sqliteTable("items", {
+  id: sqText("id").primaryKey(),
+  name: sqText("name").notNull(),
+  score: sqInt("score").notNull().default(0),
+});
+
+test("pgCast / sqliteCast strictly reject SQL injection fragments while allowing valid SQL types", () => {
+  const validTypes = [
+    "text",
+    "integer",
+    "varchar(255)",
+    "numeric(10, 2)",
+    "double precision",
+    "timestamp without time zone",
+    "text[]",
+    "integer[][]",
+    "public.custom_enum",
+  ];
+  for (const t of validTypes) {
+    assert.ok(pgCast(pgItems.id, t));
+    assert.ok(sqliteCast(sqItems.id, t));
+  }
+
+  const maliciousTypes = [
+    "",
+    "   ",
+    "text) OR (true",
+    "text) FROM items WHERE (true",
+    "text; DROP TABLE items;--",
+    "text UNION SELECT 1",
+    "varchar(1+1)",
+    "numeric(10, 2, 3)",
+    "text' OR '1'='1",
+    "select",
+    "drop table",
+  ];
+  for (const bad of maliciousTypes) {
+    assert.throws(() => pgCast(pgItems.id, bad), `Expected pgCast to reject: ${bad}`);
+    assert.throws(() => sqliteCast(sqItems.id, bad), `Expected sqliteCast to reject: ${bad}`);
+  }
+});
+
+test("pgJsonObject and sqliteJsonObject bind object keys as parameters (zero sql.raw injection)", async () => {
+  const evilKey = "a' || (SELECT 1) || '; DROP TABLE items;--";
+
+  const pg = await createTestPg({
+    ddl: "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0);",
+  });
+  try {
+    await pg.db.insert(pgItems).values({ id: "i1", name: "Safe", score: 1 });
+    const q = pg.db
+      .select({ obj: pgJsonObject({ [evilKey]: pgItems.name }) })
+      .from(pgItems)
+      .where(eq(pgItems.id, "i1"));
+
+    const compiled = toSql(q);
+    assert.equal(compiled.sql.includes("DROP TABLE"), false);
+    assert.equal(compiled.params.includes(evilKey), true);
+
+    const rows = await q;
+    assert.equal((rows[0]!.obj as Record<string, unknown>)[evilKey], "Safe");
+  } finally {
+    await pg.close();
+  }
+
+  const sq = createTestSqlite({
+    ddl: "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0);",
+  });
+  try {
+    sq.db.insert(sqItems).values({ id: "i1", name: "Safe", score: 1 }).run();
+    const q = sq.db
+      .select({ obj: sqliteJsonObject({ [evilKey]: sqItems.name }) })
+      .from(sqItems)
+      .where(eq(sqItems.id, "i1"));
+
+    const compiled = toSql(q);
+    assert.equal(compiled.sql.includes("DROP TABLE"), false);
+    assert.equal(compiled.params.includes(evilKey), true);
+
+    const rows = q.all();
+    const parsed = JSON.parse(rows[0]!.obj) as Record<string, unknown>;
+    assert.equal(parsed[evilKey], "Safe");
+  } finally {
+    sq.close();
+  }
+});
+
+test("createSqliteClient rejects injected PRAGMA synchronous or invalid busyTimeoutMs", () => {
+  assert.throws(() =>
+    createSqliteClient({
+      path: ":memory:",
+      synchronous: "NORMAL; DROP TABLE items;--" as never,
+    }),
+  );
+  assert.throws(() => createSqliteClient({ path: ":memory:", busyTimeoutMs: Number.NaN }));
+  assert.throws(() => createSqliteClient({ path: ":memory:", busyTimeoutMs: -5 }));
+  assert.throws(() =>
+    createSqliteClient({ path: ":memory:", busyTimeoutMs: Number.POSITIVE_INFINITY }),
+  );
+});
+
+test("resolveOrderBy enforces strict column whitelisting and blocks dynamic ORDER BY injection", async () => {
+  const allowed = {
+    id: pgItems.id,
+    name: pgItems.name,
+    score: pgItems.score,
+  };
+
+  // Safe parsing of shorthands and structured objects
+  const valid = resolveOrderBy(allowed, ["-score", "name:asc", { field: "id", direction: "desc" }]);
+  assert.equal(valid.length, 3);
+
+  // Untrusted injection attempts & prototype keys are ignored and fall back safely
+  const fallback = asc(pgItems.id);
+  const safeFallback = resolveOrderBy(
+    allowed,
+    ["id; DROP TABLE items", "__proto__", "constructor", "toString"],
+    { fallback },
+  );
+  assert.deepEqual(safeFallback, [fallback]);
+
+  // Strict mode throws on disallowed sort fields
+  assert.throws(() => resolveOrderBy(allowed, "id; DROP TABLE items", { strict: true }));
+
+  // Execute resolved sort against real PostgreSQL
+  const pg = await createTestPg({
+    ddl: "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0);",
+  });
+  try {
+    await pg.db.insert(pgItems).values([
+      { id: "a", name: "Alpha", score: 10 },
+      { id: "b", name: "Beta", score: 30 },
+      { id: "c", name: "Gamma", score: 20 },
+    ]);
+    const order = resolveOrderBy(allowed, ["-score", "evil_col"]);
+    const sorted = await pg.db
+      .select()
+      .from(pgItems)
+      .orderBy(...order);
+    assert.deepEqual(
+      sorted.map((r) => r.id),
+      ["b", "c", "a"],
+    );
+  } finally {
+    await pg.close();
+  }
+});
+
+test("buildKeysetCursor ignores inherited Object.prototype keys, and chunkArray guards against NaN/Infinity", () => {
+  const cursor = buildKeysetCursor([{ key: "toString", column: pgItems.id, direction: "asc" }], {});
+  assert.equal(cursor.where, undefined);
+
+  assert.deepEqual(chunkArray([1, 2], Number.NaN), [[1], [2]]);
+  assert.deepEqual(chunkArray([1, 2], Number.POSITIVE_INFINITY), [[1], [2]]);
+  assert.equal(computeSafeBatchSize(Number.NaN, 900), 900);
+  assert.equal(computeSafeBatchSize(10, Number.NaN), 1);
+});
+
+test("normalizeDbError classifies cloud PG transient codes and guards prototype keys", () => {
+  assert.equal(normalizeDbError({ code: "toString", message: "weird" }).code, "UNKNOWN");
+  assert.equal(isRetryableDbError({ code: "53300", message: "too many connections" }), true);
+  assert.equal(isRetryableDbError({ code: "57P03", message: "cannot connect now" }), true);
+  assert.equal(isRetryableDbError({ code: "ECONNRESET", message: "reset" }), true);
+});
+
+test("repositories handle empty patch safely and findMany does not truncate without limit", async () => {
+  const pg = await createTestPg({
+    ddl: "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0);",
+  });
+  try {
+    const repo = createPgRepository(pg.db, pgItems, { idColumn: pgItems.id });
+    const rows = Array.from({ length: 65 }, (_, i) => ({
+      id: `item_${i + 1}`,
+      name: `Item ${i + 1}`,
+      score: i + 1,
+    }));
+    await repo.batchInsert(rows);
+
+    // findMany without limit returns all 65 rows (no silent 50-row truncation)
+    const all = await repo.findMany();
+    assert.equal(all.length, 65);
+
+    // Empty patch is a safe no-op (does not crash with "No values to set")
+    const unchanged = await repo.updateById("item_1", {});
+    assert.equal(unchanged?.id, "item_1");
+    assert.equal(await repo.updateMany({ where: eq(pgItems.id, "item_1"), set: {} }), 0);
+  } finally {
+    await pg.close();
+  }
+
+  const sq = createTestSqlite({
+    ddl: "CREATE TABLE items (id TEXT PRIMARY KEY, name TEXT NOT NULL, score INTEGER NOT NULL DEFAULT 0);",
+  });
+  try {
+    const repo = createSqliteRepository(sq, sqItems, { idColumn: sqItems.id });
+    const rows = Array.from({ length: 65 }, (_, i) => ({
+      id: `item_${i + 1}`,
+      name: `Item ${i + 1}`,
+      score: i + 1,
+    }));
+    repo.batchInsert(rows);
+    assert.equal(repo.findMany().length, 65);
+    assert.equal(repo.updateById("item_1", {})?.id, "item_1");
+    assert.equal(repo.updateMany({ where: eq(sqItems.id, "item_1"), set: {} }), 0);
+  } finally {
+    sq.close();
+  }
+});

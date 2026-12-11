@@ -50,6 +50,7 @@ export {
   omitColumns,
   pickColumns,
   power,
+  resolveOrderBy,
   resolveTableColumnKey,
   round,
   sqrt,
@@ -63,7 +64,9 @@ export {
   type CaseWhenBranch,
   type CompiledSql,
   type KeysetColumnSpec,
+  type ResolveOrderByOptions,
   type SortDirection,
+  type SortInputItem,
   type SqlCompilable,
   type TableColumnsMap,
 } from "./sql/index.js";

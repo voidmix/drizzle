@@ -62,12 +62,32 @@ export interface SqliteFindManyOptions<TTable extends SQLiteTable> {
   offset?: number;
 }
 
+export function sqliteFindMany<TTable extends SQLiteTable>(
+  db: SqliteDatabaseHandle,
+  options: SqliteFindManyOptions<TTable>,
+): InferSelectModel<TTable>[] {
+  const base = db.select().from(options.table as SQLiteTable);
+  const filtered = options.where ? base.where(options.where) : base;
+  const orderList = normalizeSqliteOrderBy(options.orderBy);
+  const ordered = orderList.length > 0 ? filtered.orderBy(...orderList) : filtered;
+  const limited =
+    options.limit !== undefined
+      ? ordered.limit(clampLimit(options.limit, { defaultLimit: 50, maxLimit: 10_000 }))
+      : ordered;
+  const offset =
+    options.offset !== undefined && Number.isFinite(options.offset)
+      ? Math.max(0, Math.floor(options.offset))
+      : undefined;
+  const finalQuery = offset !== undefined && offset > 0 ? limited.offset(offset) : limited;
+  return finalQuery.all() as unknown as InferSelectModel<TTable>[];
+}
+
 export function sqliteFindManyAndCount<TTable extends SQLiteTable>(
   db: SqliteDatabaseHandle,
   options: SqliteFindManyOptions<TTable>,
 ): { items: InferSelectModel<TTable>[]; total: number } {
   const limit = clampLimit(options.limit, { defaultLimit: 50, maxLimit: 500 });
-  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+  const offset = Number.isFinite(options.offset) ? Math.max(0, Math.floor(options.offset!)) : 0;
 
   const query = db.select().from(options.table as SQLiteTable);
   const filtered = options.where ? query.where(options.where) : query;
@@ -75,7 +95,10 @@ export function sqliteFindManyAndCount<TTable extends SQLiteTable>(
   const ordered = orderList.length > 0 ? filtered.orderBy(...orderList) : filtered;
 
   const items = ordered.limit(limit).offset(offset).all() as unknown as InferSelectModel<TTable>[];
-  const total = sqliteCountRows(db, options.table, options.where);
+  const total =
+    offset === 0 && items.length < limit
+      ? items.length
+      : sqliteCountRows(db, options.table, options.where);
   return { items, total };
 }
 
@@ -237,6 +260,10 @@ export function sqliteUpdateMany<TTable extends SQLiteTable>(
   table: TTable,
   options: SqliteUpdateManyBaseOptions<TTable> & { returning?: boolean },
 ): number | InferSelectModel<TTable>[] {
+  if (Object.keys(options.set).length === 0) {
+    return options.returning ? [] : 0;
+  }
+
   return client.transaction(() => {
     let effectiveWhere: SQL = options.where;
 
@@ -244,7 +271,7 @@ export function sqliteUpdateMany<TTable extends SQLiteTable>(
       if (!options.idColumn) {
         throw new Error("sqliteUpdateMany requires `idColumn` when `limit` is specified.");
       }
-      const cap = Math.max(0, Math.floor(options.limit));
+      const cap = Number.isFinite(options.limit) ? Math.max(0, Math.floor(options.limit)) : 0;
       if (cap === 0) {
         return options.returning ? [] : 0;
       }
@@ -259,7 +286,7 @@ export function sqliteUpdateMany<TTable extends SQLiteTable>(
       if (ids.length === 0) {
         return options.returning ? [] : 0;
       }
-      effectiveWhere = inArray(options.idColumn, ids as never[]);
+      effectiveWhere = whereAll(inArray(options.idColumn, ids as never[]), options.where)!;
     }
 
     if (options.returning) {

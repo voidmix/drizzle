@@ -70,6 +70,9 @@ export function conflictUpdateColumns<
   const set: Record<string, SQL> = {};
   for (const [key, col] of Object.entries(columns)) {
     if (excluded.has(key)) continue;
+    if (col.name.includes("\0")) {
+      throw new Error(`Invalid NUL byte in column name "${col.name}"`);
+    }
     const escapedName = col.name.replaceAll('"', '""');
     set[key] = sql.raw(`excluded."${escapedName}"`);
   }

@@ -37,8 +37,7 @@ export function sqliteJsonObject<TShape extends Record<string, SQLWrapper>>(
   }
   const args: SQL[] = [];
   for (const [key, expr] of entries) {
-    const escapedKey = key.replaceAll("'", "''");
-    args.push(sql.raw(`'${escapedKey}'`), sql`${expr}`);
+    args.push(sql`${key}`, sql`${expr}`);
   }
   return sql<string>`json_object(${sql.join(args, sql`, `)})`;
 }

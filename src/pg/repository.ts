@@ -25,6 +25,7 @@ import {
   pgDeleteWhere,
   pgExistsRow,
   pgFindByIds,
+  pgFindMany,
   pgFindManyAndCount,
   pgUpdateMany,
   pgUpsert,
@@ -250,12 +251,11 @@ export function createPgRepository<
       async findMany(queryOpts = {}): Promise<TSelect[]> {
         const { includeDeleted, where, ...rest } = queryOpts;
         const effectiveWhere = applySoftDeleteFilter(where, includeDeleted);
-        const { items } = await pgFindManyAndCount(executor, {
+        return pgFindMany(executor, {
           table,
           ...rest,
           ...(effectiveWhere ? { where: effectiveWhere } : {}),
         });
-        return items;
       },
       async paginate(pageOpts): Promise<OffsetPage<TSelect>> {
         const page = Math.max(1, Math.floor(pageOpts.page));
@@ -318,10 +318,14 @@ export function createPgRepository<
         patch: Partial<TInsert>,
         readOpts?: PgReadOptions,
       ): Promise<TSelect | null> {
+        const stamped = stampUpdatedAt(patch as Record<string, unknown>);
+        if (Object.keys(stamped).length === 0) {
+          return base.findById(id, readOpts);
+        }
         const condition = applySoftDeleteFilter(eq(options.idColumn, id), readOpts?.includeDeleted);
         const rows = (await executor
           .update(table)
-          .set(stampUpdatedAt(patch as Record<string, unknown>) as never)
+          .set(stamped as never)
           .where(condition)
           .returning()) as unknown as TSelect[];
         return rows[0] ?? null;

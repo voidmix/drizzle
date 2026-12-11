@@ -18,6 +18,7 @@ export {
   pgDeleteWhere,
   pgExistsRow,
   pgFindByIds,
+  pgFindMany,
   pgFindManyAndCount,
   pgUpdateMany,
   pgUpsert,

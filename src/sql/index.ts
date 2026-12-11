@@ -42,6 +42,7 @@ export {
   upper,
   type CaseWhenBranch,
 } from "./expressions.js";
+export { resolveOrderBy, type ResolveOrderByOptions, type SortInputItem } from "./order.js";
 export {
   assertSafeSqlType,
   chunkArray,
