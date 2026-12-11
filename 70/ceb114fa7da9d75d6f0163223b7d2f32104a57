@@ -1,0 +1,46 @@
+bun.lock
+  h_f0766e80fd3864 16,201-202,213-214
+package.json
+  h_f0766e80fd3864 109
+src/core/errors.ts
+  h_f0766e80fd3864 1-2,75,77
+src/core/pagination.ts
+  h_f0766e80fd3864 1-4,36,40-42
+src/core/retry.ts
+  h_f0766e80fd3864 1,24
+src/index.ts
+  h_f0766e80fd3864 19,67
+src/pg/functions.ts
+  h_f0766e80fd3864 3,5-24,29,53,57,60,66-68
+src/pg/query.ts
+  h_f0766e80fd3864 12
+src/pg/repository.ts
+  h_f0766e80fd3864 10,67-69
+src/sql/columns.ts
+  h_f0766e80fd3864 2,12,21,30,39
+src/sql/cursor.ts
+  h_f0766e80fd3864 2,87-88
+src/sql/index.ts
+  h_f0766e80fd3864 52
+src/sql/utils.ts
+  h_f0766e80fd3864 1-14
+src/sqlite/functions.ts
+  h_f0766e80fd3864 2,5-6,10
+src/sqlite/query.ts
+  h_f0766e80fd3864 7
+src/sqlite/repository.ts
+  h_f0766e80fd3864 10,68-70
+tsdown.config.ts
+  h_f0766e80fd3864 24
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "70ceb114fa7da9d75d6f0163223b7d2f32104a57",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
