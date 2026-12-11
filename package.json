@@ -1,6 +1,6 @@
 {
   "name": "@voidmix/drizzle",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Type-safe Drizzle ORM v1 & Drizzle Kit DX toolkit for PostgreSQL and built-in SQLite (node:sqlite) — unified errors, SQL expressions, keyset pagination, chunked batch/upsert/update/delete, extensible tx-aware repositories, and zero-Docker PGlite/SQLite test fixtures.",
   "keywords": [
     "drizzle",
