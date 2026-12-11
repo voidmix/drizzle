@@ -1,0 +1,60 @@
+.github/workflows/ci.yml
+  h_2f444dd408c3f2 1-26
+.github/workflows/publish.yml
+  h_2f444dd408c3f2 1-52
+.gitignore
+  h_2f444dd408c3f2 1-11
+LICENSE
+  h_2f444dd408c3f2 1-21
+README.md
+  h_2f444dd408c3f2 1-96
+package.json
+  h_2f444dd408c3f2 1-104
+pnpm-lock.yaml
+  h_2f444dd408c3f2 1-1155
+scripts/release.mjs
+  h_2f444dd408c3f2 1-35
+src/errors.ts
+  h_2f444dd408c3f2 1-221
+src/index.ts
+  h_2f444dd408c3f2 1-35
+src/kit.ts
+  h_2f444dd408c3f2 1-52
+src/pagination.ts
+  h_2f444dd408c3f2 1-89
+src/pg.ts
+  h_2f444dd408c3f2 1-72
+src/retry.ts
+  h_2f444dd408c3f2 1-38
+src/sqlite.ts
+  h_2f444dd408c3f2 1-157
+src/testing.ts
+  h_2f444dd408c3f2 1-69
+tests/errors.test.ts
+  h_2f444dd408c3f2 1-72
+tests/kit.test.ts
+  h_2f444dd408c3f2 1-23
+tests/pagination.test.ts
+  h_2f444dd408c3f2 1-46
+tests/pg.test.ts
+  h_2f444dd408c3f2 1-86
+tests/sqlite.test.ts
+  h_2f444dd408c3f2 1-99
+tsconfig.json
+  h_2f444dd408c3f2 1-19
+tsconfig.test.json
+  h_2f444dd408c3f2 1-8
+tsdown.config.ts
+  h_2f444dd408c3f2 1-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "ce4a15309fb8f1d107638e12ed8bb2cdb6e2c5df",
+  "prompts": {},
+  "humans": {
+    "h_2f444dd408c3f2": {
+      "author": "heixing <heixing@xiaohongshu.com>"
+    }
+  }
+}
