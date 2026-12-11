@@ -1,0 +1,38 @@
+README.md
+  h_f0766e80fd3864 12-26
+src/pg/client.ts
+  h_f0766e80fd3864 2,7,36-40,75-77
+src/pg/enhance.ts
+  h_f0766e80fd3864 1-144
+src/pg/functions.ts
+  h_f0766e80fd3864 112-126
+src/pg/queries.ts
+  h_f0766e80fd3864 23,406-447
+src/pg/query.ts
+  h_f0766e80fd3864 1,10-11,27,30
+src/pg/repository.ts
+  h_f0766e80fd3864 104,118-121,303-309,342-348
+src/sqlite/client.ts
+  h_f0766e80fd3864 7-17,60-64,142,146-148,208-209
+src/sqlite/enhance.ts
+  h_f0766e80fd3864 1-142
+src/sqlite/query.ts
+  h_f0766e80fd3864 1
+src/sqlite/repository.ts
+  h_f0766e80fd3864 105,119-122,304-310,344-350
+tests/pg.test.ts
+  h_f0766e80fd3864 4,38,54-55,58,61,598-661
+tests/sqlite.test.ts
+  h_f0766e80fd3864 34,422-436
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "b84fa2df4e21eb3b8f0462889e15fc721f7fbf2f",
+  "prompts": {},
+  "humans": {
+    "h_f0766e80fd3864": {
+      "author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
