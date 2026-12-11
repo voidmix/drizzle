@@ -13,6 +13,7 @@ Type-safe **Drizzle ORM v1** & **Drizzle Kit** DX toolkit for **PostgreSQL** and
 | --------------------------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@voidmix/drizzle`                | `drizzle-orm` only                          | Core errors (`normalizeDbError`, `isDbErrorCode`, `DbNotFoundError`, `orThrow`), `withDbRetry`, cursor/offset pagination, `extractAffectedRowCount`, row assertions, plus all `@voidmix/drizzle/sql` exports                                                                                                                                                                                                                                                                                       |
 | `@voidmix/drizzle/sql`            | `drizzle-orm` only                          | Pure SQL expressions (`caseWhen`, `coalesce`, `nullif`, `escapeLikePattern`, `contains`, `startsWith`, `endsWith`, `increment`, `decrement`, string/math/timestamp/literal/nest), `omitColumns`, `pickColumns`, `conflictUpdateColumns`, `buildKeysetCursor`, `resolveOrderBy`, `toSql`, `whereAll`, `whereAny`                                                                                                                                                                                    |
+| `@voidmix/drizzle/cache`          | **none** (zero runtime imports)             | Request-scoped N+1 batching (`createBatchLoader`, `createByIdLoader`) and explicit opt-in caching (`CacheStore`, `createMemoryCache` LRU+TTL+tags, `cachedQuery` with singleflight & tx `bypass`, `invalidateTags`, `createNamespacedCache`)                                                                                                                                                                                                                                                       |
 | `@voidmix/drizzle/pg/query`       | `drizzle-orm` only                          | **Driver-agnostic PostgreSQL** functions (`pgCast`, `pgConcat`, `pgIContains`, `pgIStartsWith`, `pgIEndsWith`, `pgRowToJson`, `pgJsonObject`, `pgJsonAgg`, `pgJsonbAgg`, `pgUuidV7`), bulk queries (`pgFindMany`, `pgFindManyAndCount`, `pgFindByIds`, `pgCursorPaginate`, `pgBatchInsert`, `pgUpsert`, `pgUpdateMany`, `pgDeleteByIds`, `pgDeleteWhere`), and `createPgRepository` — works with `postgres.js`, PGlite, `pg`, Neon, Hyperdrive, or Bun SQL with **no `postgres` install required** |
 | `@voidmix/drizzle/pg/client`      | `drizzle-orm`, `postgres`                   | `createPgClient` (`postgres.js` pool + Drizzle v1 `relations` / `logger` / `drizzleConfig` passthrough, `migrate()`, `healthCheck()`, retryable `transaction()`, graceful `close()`)                                                                                                                                                                                                                                                                                                               |
 | `@voidmix/drizzle/pg`             | `drizzle-orm`, `postgres`                   | Convenience barrel re-exporting both `./pg/query` and `./pg/client`                                                                                                                                                                                                                                                                                                                                                                                                                                |
@@ -231,7 +232,31 @@ export default createDrizzleConfig({
 });
 ```
 
-### 6. Zero-Docker Testing (`@voidmix/drizzle/testing`)
+### 6. Request-Scoped Batching & Explicit Query Cache (`@voidmix/drizzle/cache`)
+
+```ts
+import {
+  cachedQuery,
+  createByIdLoader,
+  createMemoryCache,
+  invalidateTags,
+} from "@voidmix/drizzle/cache";
+
+// A. Per-request N+1 batching & deduplication (zero cross-request staleness)
+const userLoader = createByIdLoader(usersRepo.findByIds, "id");
+const [u1, u2] = await Promise.all([userLoader.load("u_1"), userLoader.load("u_2")]);
+
+// B. Explicit opt-in read-through cache (pluggable CacheStore: Memory LRU / Redis / KV)
+const cache = createMemoryCache({ maxEntries: 1000, defaultTtlMs: 30_000 });
+const config = await cachedQuery(
+  cache,
+  { key: "org:acme:settings", tags: ["org:acme"], ttlMs: 60_000, bypass: inTransaction },
+  () => settingsRepo.findById("acme"),
+);
+await invalidateTags(cache, ["org:acme"]);
+```
+
+### 7. Zero-Docker Testing (`@voidmix/drizzle/testing`)
 
 ```ts
 import { createTestPg } from "@voidmix/drizzle/testing/pg";

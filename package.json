@@ -42,6 +42,10 @@
       "types": "./dist/sql/index.d.ts",
       "import": "./dist/sql/index.js"
     },
+    "./cache": {
+      "types": "./dist/cache/index.d.ts",
+      "import": "./dist/cache/index.js"
+    },
     "./pg": {
       "types": "./dist/pg/index.d.ts",
       "import": "./dist/pg/index.js"

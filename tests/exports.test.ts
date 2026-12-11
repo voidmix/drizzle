@@ -67,6 +67,9 @@ test("built subpath exports isolate drivers transitively and never reference unr
     }
   }
 
+  // ./cache must have ZERO external runtime dependencies (100% Edge / Browser / Node / Bun pure)
+  assert.deepEqual([...collectTransitiveExternalImports("cache/index.js")], []);
+
   // Root, ./sql, ./pg/query, ./sqlite/query must depend ONLY on `drizzle-orm` (zero driver imports)
   for (const entry of ["index.js", "sql/index.js", "pg/query.js", "sqlite/query.js"]) {
     const ext = [...collectTransitiveExternalImports(entry)].sort();
