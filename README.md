@@ -17,11 +17,11 @@ Type-safe **Drizzle ORM v1** & **Drizzle Kit** DX toolkit for **PostgreSQL (`pos
 ## Install
 
 ```bash
-pnpm add @voidmix/drizzle drizzle-orm
+bun add @voidmix/drizzle drizzle-orm
 # Pick the drivers you use:
-pnpm add postgres                      # for @voidmix/drizzle/pg
-pnpm add -D drizzle-kit                # for @voidmix/drizzle/kit
-pnpm add -D @electric-sql/pglite       # for @voidmix/drizzle/testing (PG)
+bun add postgres                      # for @voidmix/drizzle/pg
+bun add -d drizzle-kit                # for @voidmix/drizzle/kit
+bun add -d @electric-sql/pglite       # for @voidmix/drizzle/testing (PG)
 ```
 
 ## Quick Start
@@ -128,8 +128,8 @@ const sqlite = createTestSqlite({ ddl: "CREATE TABLE ..." });
 ## Development
 
 ```bash
-pnpm install
-pnpm check
+bun install
+bun run check
 ```
 
 ## License

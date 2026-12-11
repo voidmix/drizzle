@@ -140,7 +140,16 @@ export function createSqliteClient(options: CreateSqliteClientOptions): SqliteCl
         recursive: true,
         mode: options.dirMode ?? 0o700,
       });
-      return backup(raw, destinationPath);
+      const pages = await backup(raw, destinationPath);
+      // Normalize destination journal mode to DELETE so the backup is a portable
+      // single-file SQLite snapshot readable in readOnly mode on both Node and Bun.
+      const dest = new DatabaseSync(destinationPath);
+      try {
+        dest.exec("PRAGMA journal_mode = DELETE;");
+      } finally {
+        dest.close();
+      }
+      return pages;
     },
     verifyIntegrity(): SqliteIntegrityResult {
       const row = raw.prepare("PRAGMA integrity_check;").get() as

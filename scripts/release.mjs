@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 
 const bump = process.argv[2];
 if (!bump || !/^(patch|minor|major|\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/.test(bump)) {
-  console.error("Usage: pnpm run release <patch|minor|major|x.y.z>");
+  console.error("Usage: bun run release <patch|minor|major|x.y.z>");
   process.exit(1);
 }
 
@@ -21,7 +21,7 @@ if (capture("git", ["status", "--porcelain"])) {
   process.exit(1);
 }
 
-run("pnpm", ["run", "check"]);
+run("bun", ["run", "check"]);
 run("npm", ["version", bump, "--no-git-tag-version"]);
 
 const { version } = JSON.parse(readFileSync("package.json", "utf8"));
