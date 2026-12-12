@@ -1,4 +1,4 @@
-import { eq, type InferInsertModel, type InferSelectModel, type SQL } from "drizzle-orm";
+import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { Simplify } from "type-fest";
 import {
@@ -6,6 +6,7 @@ import {
   createRepoHelpers,
   requireFound,
   type DialectReadOptions,
+  type RepositoryUpdateOptions,
   type DialectRepositoryMethods,
   type DialectRepositoryOptions,
 } from "../core/_internal.js";
@@ -59,7 +60,7 @@ export function createPgRepository<
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
 
-  const h = createRepoHelpers(table, options, () => new Date(), "createPgRepository");
+  const h = createRepoHelpers(table, options, "createPgRepository");
 
   function buildRepo<TExtra extends Record<string, unknown>>(
     executor: PgExecutor,
@@ -137,7 +138,10 @@ export function createPgRepository<
       },
       async upsertOne(row, upsertOpts = {}) {
         const rows = await base.upsert([row], { ...upsertOpts, returning: true });
-        return rows[0]!;
+        return (
+          rows[0] ??
+          base.findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true })
+        );
       },
       async updateById(id, patch, readOpts) {
         const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
@@ -159,18 +163,11 @@ export function createPgRepository<
           readOpts?.message ?? `Record not found for id "${String(id)}"`,
         );
       },
-      updateMany(updateOpts: {
-        where: SQL;
-        set: Partial<TInsert> | Record<string, unknown>;
-        limit?: number | undefined;
-        orderBy?: SQL | PgColumn | readonly (SQL | PgColumn)[] | undefined;
-        includeDeleted?: boolean | undefined;
-        returning?: boolean | undefined;
-      }): Promise<never> {
+      updateMany(updateOpts: RepositoryUpdateOptions<TTable, PgColumn>): Promise<never> {
         return pgUpdateMany(
           executor,
           table,
-          h.buildUpdateManyOpts(updateOpts as never) as never,
+          h.buildUpdateManyOpts(updateOpts) as never,
         ) as Promise<never>;
       },
       async deleteById(id) {

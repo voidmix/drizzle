@@ -14,12 +14,14 @@ import {
   sqliteUpsert,
   type SqliteDatabaseHandle,
   type SqliteTransactionClient,
+  type SyncResult,
 } from "./queries.js";
 import {
   createSqliteRepository,
   type SqliteRepository,
   type SqliteRepositoryOptions,
 } from "./repository.js";
+import { runSync } from "./sync.js";
 
 export interface EnhancedSqliteDb<
   TClient extends SqliteTransactionClient = SqliteTransactionClient,
@@ -28,7 +30,7 @@ export interface EnhancedSqliteDb<
   /** Untouched native Drizzle SQLite instance (zero Proxy / zero prototype mutation). */
   readonly db: TClient["db"] & SqliteDatabaseHandle;
   /** Runs `fn` inside a synchronous SQLite transaction (supports nested savepoints). */
-  inTransaction<T>(fn: (db: EnhancedSqliteDb<TClient>) => T): T;
+  inTransaction<T>(fn: (db: EnhancedSqliteDb<TClient>) => SyncResult<T>): T;
   /** Creates a typed repository bound to this SQLite client. */
   repo<TTable extends SQLiteTable, TIdColumn extends IndexColumn & SQLiteColumn>(
     table: TTable,
@@ -46,7 +48,7 @@ export function enhanceSqlite<TClient extends SqliteTransactionClient>(
   const facade: EnhancedSqliteDb<TClient> = {
     client,
     db: client.db as TClient["db"] & SqliteDatabaseHandle,
-    inTransaction: (fn) => client.transaction(() => fn(facade)),
+    inTransaction: (fn) => client.transaction(() => runSync(fn, facade)),
     repo: (table, options) => createSqliteRepository(client, table, options),
     count: (table, where) => sqliteCountRows(client.db, table, where),
     exists: (table, where) => sqliteExistsRow(client.db, table, where),

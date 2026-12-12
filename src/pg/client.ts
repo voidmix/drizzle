@@ -3,8 +3,9 @@ import type { DrizzlePgConfig, IndexColumn, PgColumn, PgTable } from "drizzle-or
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Options, type PostgresType, type Sql } from "postgres";
+import { normalizeDbError } from "../core/errors.js";
 import { withDbRetry, type DbRetryOptions } from "../core/retry.js";
-import type { PgDatabaseHandle } from "./queries.js";
+import { pgWithAdvisoryLock, type PgDatabaseHandle, type PgExecutor } from "./queries.js";
 import { createPgRepository, type PgRepository, type PgRepositoryOptions } from "./repository.js";
 
 export type PostgresJsTransactionHandle<TRelations extends AnyRelations = EmptyRelations> =
@@ -18,7 +19,7 @@ export interface PgMigrateOptions {
   /** Custom migrations tracking schema name (default: `"drizzle"`). */
   migrationsSchema?: string | undefined;
   /**
-   * Acquire a PostgreSQL session advisory lock before running migrations so concurrent multi-replica
+   * Acquire a PostgreSQL transaction advisory lock before running migrations so concurrent multi-replica
    * startups serialize safely instead of racing (default: `true`; pass a string for a custom lock key).
    */
   advisoryLock?: boolean | string | undefined;
@@ -81,13 +82,14 @@ export interface PgClient<TRelations extends AnyRelations = EmptyRelations> {
 const DEFAULT_PG_MIGRATE_LOCK_KEY = "voidmix:drizzle:migrate";
 
 /**
- * Runs PostgreSQL Drizzle Kit SQL migrations with optional session advisory locking
+ * Runs PostgreSQL Drizzle Kit SQL migrations with optional transaction advisory locking
  * (safe for both single-instance startups and multi-replica deployments).
  */
 export async function runPgMigrations<TRelations extends AnyRelations = AnyRelations>(
   db: PgDatabaseHandle<TRelations> | PostgresJsDatabase<TRelations>,
   folderOrOptions: string | PgMigrateOptions,
-  pool?: Sql,
+  // Kept for compatibility. Locking now uses the database transaction itself.
+  _pool?: Sql,
 ): Promise<PgMigrateResult> {
   const opts: PgMigrateOptions =
     typeof folderOrOptions === "string" ? { migrationsFolder: folderOrOptions } : folderOrOptions;
@@ -106,49 +108,22 @@ export async function runPgMigrations<TRelations extends AnyRelations = AnyRelat
     ...(opts.migrationsSchema !== undefined ? { migrationsSchema: opts.migrationsSchema } : {}),
   };
 
-  const targetDb = db as unknown as PostgresJsDatabase<TRelations>;
-  const executeMigration = async () => {
-    await migrate(targetDb, migrateConfig);
-    if (opts.verifyConnection) {
-      await targetDb.execute(sql`SELECT 1`);
-    }
+  const executeMigration = async (targetDb: PgExecutor) => {
+    await migrate(targetDb as PostgresJsDatabase<AnyRelations>, migrateConfig);
+    if (opts.verifyConnection) await targetDb.execute(sql`SELECT 1`);
   };
 
-  if (lockKey && pool) {
-    const reserved = await pool.reserve();
-    let lockAcquired = false;
-    let hasError = false;
-    let hasUnlockError = false;
-    let unlockError: unknown;
-    try {
-      await reserved`SELECT pg_advisory_lock(hashtextextended(CAST(${lockKey} AS text), 0))`;
-      lockAcquired = true;
-      await executeMigration();
-    } catch (error) {
-      hasError = true;
-      throw error;
-    } finally {
-      try {
-        if (lockAcquired) {
-          await reserved`SELECT pg_advisory_unlock(hashtextextended(CAST(${lockKey} AS text), 0))`;
-        }
-      } catch (err) {
-        hasUnlockError = true;
-        unlockError = err;
-      } finally {
-        reserved.release();
-      }
-    }
-    if (!hasError && hasUnlockError) throw unlockError;
+  if (lockKey !== undefined) {
+    await pgWithAdvisoryLock(db, lockKey, executeMigration);
   } else {
-    await executeMigration();
+    await executeMigration(db);
   }
 
   return {
     ok: true,
     migrationsFolder: opts.migrationsFolder,
     durationMs: Number((performance.now() - started).toFixed(2)),
-    ...(lockKey && pool ? { lockKey } : {}),
+    ...(lockKey !== undefined ? { lockKey } : {}),
   };
 }
 
@@ -177,7 +152,7 @@ export function createPgClient<TRelations extends AnyRelations = EmptyRelations>
       return createPgRepository(db, table, repoOptions);
     },
     migrate(folderOrOptions: string | PgMigrateOptions) {
-      return runPgMigrations(db, folderOrOptions, client);
+      return runPgMigrations(db, folderOrOptions);
     },
     async healthCheck() {
       const started = performance.now();
@@ -188,7 +163,16 @@ export function createPgClient<TRelations extends AnyRelations = EmptyRelations>
       };
     },
     async transaction(fn, retryOptions) {
-      return withDbRetry(() => db.transaction(fn), retryOptions);
+      return withDbRetry(() => db.transaction(fn), {
+        ...retryOptions,
+        // A disconnect may happen after COMMIT. Only replay known rollbacks by default.
+        shouldRetry:
+          retryOptions?.shouldRetry ??
+          ((error) => {
+            const { code } = normalizeDbError(error);
+            return code === "SERIALIZATION_FAILURE" || code === "DEADLOCK";
+          }),
+      });
     },
     async close(timeoutSeconds = 5) {
       await client.end({ timeout: timeoutSeconds });

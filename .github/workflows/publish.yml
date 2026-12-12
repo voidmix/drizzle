@@ -2,52 +2,102 @@ name: Publish
 
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   release:
     types: [published]
   workflow_dispatch:
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.validate.outputs.commit }}
+    steps:
+      - name: Require a version tag
+        run: |
+          [[ "$GITHUB_REF" == refs/tags/v* ]] || { echo "Select a v* tag to publish"; exit 1; }
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a commit on main and the original tag target
+        id: validate
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "${GITHUB_REF}^{commit}")"
+          version="$(node -p "require('./package.json').version")"
+          test "$GITHUB_REF_NAME" = "v$version"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
   publish:
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      channel: ${{ steps.plan.outputs.channel }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-node@v6
         with:
-          node-version: "22"
+          node-version: "24"
+      - name: Check npm version and commit before publishing
+        id: plan
+        run: node scripts/check-publish.mjs
       - uses: oven-sh/setup-bun@v2
+        if: steps.plan.outputs.publish == 'true'
         with:
           bun-version: "1.4.5"
-      - name: Verify tag matches package.json
-        if: github.ref_type == 'tag' || github.event_name == 'release'
+      - name: Enable isolated PostgreSQL integration tests
+        if: steps.plan.outputs.publish == 'true'
         run: |
-          RAW_TAG="${{ github.event_name == 'release' && github.event.release.tag_name || github.ref_name }}"
-          TAG="${RAW_TAG#v}"
-          PKG="$(node -p "require('./package.json').version")"
-          if [ "$TAG" != "$PKG" ]; then
-            echo "Tag v$TAG does not match package.json version $PKG"
-            exit 1
-          fi
-      - name: Install dependencies
-        run: bun install --frozen-lockfile
-      - name: Run full verification
-        run: bun run check
-      - name: Upgrade npm for Trusted Publishing (OIDC)
-        run: npm install -g npm@latest
-      - name: Publish to npm
-        run: npm publish --provenance --access public
-      - name: Create GitHub Release
-        if: github.event_name == 'push' && github.ref_type == 'tag'
+          test -x "$(pg_config --bindir)/initdb"
+          test -x "$(pg_config --bindir)/pg_ctl"
+          echo "$(pg_config --bindir)" >> "$GITHUB_PATH"
+      - name: Verify the tagged build
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          bun install --frozen-lockfile
+          bun run check
+          git diff --exit-code HEAD -- package.json bun.lock
+      - name: Publish verified output with npm trusted publishing
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          CHANNEL: ${{ steps.plan.outputs.channel }}
+        run: |
+          args=()
+          if [[ "$CHANNEL" == next ]]; then args+=(--tag next); fi
+          npm publish --ignore-scripts --provenance --access public "${args[@]}"
+
+  github-release:
+    needs: publish
+    if: github.event_name != 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create missing GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANNEL: ${{ needs.publish.outputs.channel }}
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --generate-notes
-          fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then exit 0; fi
+          args=()
+          if [[ "$CHANNEL" == next ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes "${args[@]}"

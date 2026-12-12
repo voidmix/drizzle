@@ -65,7 +65,7 @@ export function buildCursorPage<T>(
   const lastItem = items.at(-1);
   return {
     items,
-    nextCursor: hasMore && lastItem ? getCursor(lastItem) : null,
+    nextCursor: hasMore && items.length > 0 ? getCursor(lastItem as T) : null,
     hasMore,
   };
 }

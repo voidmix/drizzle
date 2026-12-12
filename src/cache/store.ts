@@ -41,15 +41,47 @@ export interface CachedQueryOptions {
   dedupeInFlight?: boolean | undefined;
 }
 
-const inFlightByStore = new WeakMap<CacheStore, Map<string, Promise<unknown>>>();
+interface PendingRead {
+  tags: readonly string[];
+  shared?: Promise<unknown>;
+  write?: PromiseLike<void>;
+}
 
-function getStoreInFlightMap(store: CacheStore): Map<string, Promise<unknown>> {
-  let map = inFlightByStore.get(store);
-  if (!map) {
-    map = new Map<string, Promise<unknown>>();
-    inFlightByStore.set(store, map);
+const pending = new WeakMap<CacheStore, Map<string, Set<PendingRead>>>();
+interface Namespace {
+  store: CacheStore;
+  prefix: string;
+  tags: readonly string[];
+}
+
+const namespaces = new WeakMap<CacheStore, Namespace>();
+
+function scopedTags(scope: Namespace, tags: readonly string[] = []) {
+  return [...scope.tags, ...tags.map((tag) => scope.prefix + tag)];
+}
+
+// Detach readers synchronously so a subsequent miss cannot join an obsolete fetch.
+// A backend write that has already started must finish before its entries are evicted.
+export function detachReads(
+  store: CacheStore,
+  filter?: { key?: string; tags?: ReadonlySet<string> },
+) {
+  const reads = pending.get(store);
+  const writes: PromiseLike<void>[] = [];
+  if (!reads?.size) return writes;
+  const tags = filter?.tags;
+  const keys = filter?.key === undefined ? reads.keys() : [filter.key];
+  for (const key of keys) {
+    const group = reads.get(key);
+    if (!group) continue;
+    for (const read of group) {
+      if (tags && !read.tags.some((tag) => tags.has(tag))) continue;
+      if (read.write) writes.push(read.write);
+      group.delete(read);
+    }
+    if (!group.size) reads.delete(key);
   }
-  return map;
+  return writes;
 }
 
 /**
@@ -65,42 +97,62 @@ export async function cachedQuery<T>(
     return await fetcher();
   }
 
-  const cached = await store.get<T>(options.key);
-  if (cached !== undefined) {
-    return cached;
+  const scope = namespaces.get(store);
+  if (scope) {
+    return cachedQuery(
+      scope.store,
+      {
+        ...options,
+        key: scope.prefix + options.key,
+        tags: scopedTags(scope, options.tags),
+      },
+      fetcher,
+    );
   }
 
-  const dedupe = options.dedupeInFlight ?? true;
-  const inFlightMap = dedupe ? getStoreInFlightMap(store) : undefined;
-  const existing = inFlightMap?.get(options.key) as Promise<T> | undefined;
-  if (existing) {
-    return existing;
+  const { key, tags = [], dedupeInFlight = true } = options;
+  let reads = pending.get(store);
+  if (!reads) {
+    reads = new Map();
+    pending.set(store, reads);
   }
-
-  const loadPromise = (async () => {
-    const value = await fetcher();
-    const shouldCache = value !== undefined && (value !== null || options.cacheNull === true);
-    if (shouldCache) {
-      await store.set(options.key, value, {
-        ...(options.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
-        ...(options.tags !== undefined ? { tags: options.tags } : {}),
-      });
+  let group = reads.get(key);
+  if (!group) {
+    group = new Set();
+    reads.set(key, group);
+  }
+  if (dedupeInFlight) {
+    for (const read of group) {
+      if (read.shared) return read.shared as Promise<T>;
     }
-    return value;
-  })();
+  }
 
-  if (inFlightMap) {
-    inFlightMap.set(options.key, loadPromise);
-    try {
-      return await loadPromise;
-    } finally {
-      if (inFlightMap.get(options.key) === loadPromise) {
-        inFlightMap.delete(options.key);
+  const read: PendingRead = { tags };
+  group.add(read);
+  const load = async () => {
+    const cached = await store.get<T>(key);
+    if (cached !== undefined) return cached;
+    const value = await fetcher();
+    if (group.has(read) && value !== undefined && (value !== null || options.cacheNull)) {
+      const write = store.set(key, value, {
+        ...(options.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
+        ...(options.tags !== undefined ? { tags } : {}),
+      });
+      if (write) {
+        read.write = write;
+        await write;
       }
     }
+    return value;
+  };
+  const result = load();
+  if (dedupeInFlight) read.shared = result;
+  try {
+    return await result;
+  } finally {
+    group.delete(read);
+    if (!group.size && reads.get(key) === group) reads.delete(key);
   }
-
-  return loadPromise;
 }
 
 /**
@@ -109,49 +161,56 @@ export async function cachedQuery<T>(
 export async function invalidateTags(store: CacheStore, tags: readonly string[]): Promise<void> {
   const invalidateTag = store.invalidateTag;
   if (!invalidateTag || tags.length === 0) return;
-  if (tags.length === 1) {
-    await invalidateTag.call(store, tags[0]!);
-    return;
-  }
-  const uniqueTags = [...new Set(tags)];
-  await Promise.all(uniqueTags.map((tag) => invalidateTag.call(store, tag)));
+  const uniqueTags = new Set(tags);
+  const writes = detachReads(store, { tags: uniqueTags });
+  if (writes.length) await Promise.allSettled(writes);
+  await Promise.all([...uniqueTags].map((tag) => invalidateTag.call(store, tag)));
 }
 
 /**
- * Wraps a `CacheStore` so every key and tag is automatically prefixed with `${namespace}:`.
- * Useful for multi-tenant isolation or scoping caches per repository/module.
+ * Each namespace occupies one escaped path segment. Only the first unescaped
+ * colon separates the namespace path from user keys and tags.
  */
 export function createNamespacedCache(store: CacheStore, namespace: string): CacheStore {
-  const prefix = namespace.endsWith(":") ? namespace : `${namespace}:`;
-  const scopeKey = (key: string) => `${prefix}${key}`;
-  const scopeTag = (tag: string) => `${prefix}${tag}`;
+  const parent = namespaces.get(store);
+  const root = parent?.store ?? store;
+  const segment = encodeURIComponent(namespace);
+  const prefix = parent ? `${parent.prefix.slice(0, -1)}/${segment}:` : `${segment}:`;
+  const namespaceTag = `@voidmix:namespace:${prefix}`;
+  const scope: Namespace = { store: root, prefix, tags: [...(parent?.tags ?? []), namespaceTag] };
 
-  return {
+  const mutate = (key: string, action: (key: string) => Promisable<void>) => {
+    const fullKey = prefix + key;
+    const writes = detachReads(root, { key: fullKey });
+    return writes.length ? Promise.allSettled(writes).then(() => action(fullKey)) : action(fullKey);
+  };
+
+  const scoped: CacheStore = {
     get<T>(key: string) {
-      return store.get<T>(scopeKey(key));
+      return root.get<T>(prefix + key);
     },
     set<T>(key: string, value: T, options?: CacheSetOptions) {
-      return store.set(scopeKey(key), value, {
-        ...(options?.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
-        ...(options?.tags !== undefined ? { tags: options.tags.map(scopeTag) } : {}),
-      });
+      return mutate(key, (fullKey) =>
+        root.set(fullKey, value, {
+          ...(options?.ttlMs !== undefined ? { ttlMs: options.ttlMs } : {}),
+          tags: scopedTags(scope, options?.tags),
+        }),
+      );
     },
     delete(key: string) {
-      return store.delete(scopeKey(key));
+      return mutate(key, (fullKey) => root.delete(fullKey));
     },
-    ...(store.invalidateTag
+    ...(root.invalidateTag
       ? {
           invalidateTag(tag: string) {
-            return store.invalidateTag!(scopeTag(tag));
+            return invalidateTags(root, [prefix + tag]);
           },
-        }
-      : {}),
-    ...(store.clear
-      ? {
           clear() {
-            return store.clear!();
+            return invalidateTags(root, [namespaceTag]);
           },
         }
       : {}),
   };
+  namespaces.set(scoped, scope);
+  return scoped;
 }

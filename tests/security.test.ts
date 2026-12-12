@@ -15,7 +15,12 @@ import {
 } from "../src/index.js";
 import { createPgRepository, pgCast, pgJsonObject } from "../src/pg/query.js";
 import { createSqliteClient } from "../src/sqlite/client.js";
-import { createSqliteRepository, sqliteCast, sqliteJsonObject } from "../src/sqlite/query.js";
+import {
+  type SyncResult,
+  createSqliteRepository,
+  sqliteCast,
+  sqliteJsonObject,
+} from "../src/sqlite/query.js";
 import { createTestPg } from "../src/testing/pg.js";
 import { createTestSqlite } from "../src/testing/sqlite.js";
 
@@ -155,7 +160,7 @@ test("performance optimizations: extractAffectedRowCount, upsert returning:false
     let txCalls = 0;
     const spiedClient = {
       db: tunedSq.db,
-      transaction<T>(fn: () => T): T {
+      transaction<T>(fn: () => SyncResult<T>): T {
         txCalls += 1;
         return tunedSq.transaction(fn);
       },
@@ -313,5 +318,14 @@ test("repositories handle empty patch safely and findMany does not truncate with
     assert.equal(repo.updateMany({ where: eq(sqItems.id, "item_1"), set: {} }), 0);
   } finally {
     sq.close();
+  }
+});
+
+test("resolveOrderBy ignores malformed request fields or reports a validation error in strict mode", () => {
+  const allowed = { id: pgItems.id };
+  for (const invalid of [null, 42, {}, { field: 123 }, { field: "id", direction: "sideways" }]) {
+    const input = [invalid] as never;
+    assert.equal(resolveOrderBy(allowed, input).length, 0);
+    assert.throws(() => resolveOrderBy(allowed, input, { strict: true }), /Invalid sort/);
   }
 });

@@ -4,7 +4,6 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { sql } from "drizzle-orm";
-import type { Sql } from "postgres";
 import { runPgMigrations } from "../src/pg/client.js";
 import { createSqliteClient, runSqliteMigrations } from "../src/sqlite/client.js";
 import { createTestPg } from "../src/testing/pg.js";
@@ -117,7 +116,15 @@ test("PostgreSQL migrations: createTestPg, runPgMigrations, custom schema/table,
     );
 
     // 1. Apply migrations via createTestPg({ migrationsFolder })
-    const pg = await createTestPg({ migrationsFolder });
+    const events: string[] = [];
+    const pg = await createTestPg({
+      migrationsFolder,
+      logger: {
+        logQuery(query, params) {
+          events.push(query + " " + params.join(","));
+        },
+      },
+    });
     try {
       await pg.db.execute(
         sql`INSERT INTO accounts (id, email) VALUES ('a_1', 'alice@example.com')`,
@@ -134,62 +141,37 @@ test("PostgreSQL migrations: createTestPg, runPgMigrations, custom schema/table,
         "ALTER TABLE accounts ADD COLUMN tier TEXT NOT NULL DEFAULT 'free';",
       );
 
-      const events: string[] = [];
-      const fakeReserved = Object.assign(
-        (strings: TemplateStringsArray, ...values: unknown[]) => {
-          const query = strings.join("?").trim();
-          events.push(`sql:${query}|args:${values.join(",")}`);
-          return Promise.resolve([]);
-        },
-        {
-          release() {
-            events.push("release");
-          },
-        },
-      );
-      const fakePool = {
-        reserve() {
-          events.push("reserve");
-          return Promise.resolve(fakeReserved);
-        },
-      } as unknown as Sql;
-
-      const migResult = await runPgMigrations(
-        pg.db,
-        {
-          migrationsFolder,
-          advisoryLock: "app:deploy:migrate",
-          verifyConnection: true,
-        },
-        fakePool,
-      );
+      events.length = 0;
+      const migResult = await runPgMigrations(pg.db, {
+        migrationsFolder,
+        advisoryLock: "app:deploy:migrate",
+        verifyConnection: true,
+      });
 
       assert.equal(migResult.ok, true);
       assert.equal(migResult.migrationsFolder, migrationsFolder);
       assert.equal(migResult.lockKey, "app:deploy:migrate");
       assert.equal(typeof migResult.durationMs, "number");
 
-      assert.equal(events[0], "reserve");
-      assert.match(events[1] ?? "", /pg_advisory_lock.*args:app:deploy:migrate/);
-      assert.match(events[2] ?? "", /pg_advisory_unlock.*args:app:deploy:migrate/);
-      assert.equal(events[3], "release");
+      assert.match(events[0] ?? "", /pg_advisory_xact_lock.*app:deploy:migrate/);
+      assert.ok(events.some((line) => line.includes("ALTER TABLE accounts")));
 
       const updated = await pg.pglite.query<{ id: string; tier: string }>(
         "SELECT id, tier FROM accounts WHERE id = 'a_1'",
       );
       assert.deepEqual(updated.rows, [{ id: "a_1", tier: "free" }]);
 
-      // 3. Failing migration still unlocks and releases the reserved connection
+      // Failed DDL rolls back without recording the new migration.
       writeMigration(migrationsFolder, "20260103000000_broken", "THIS IS NOT VALID SQL SYNTAX;");
-
       events.length = 0;
       await assert.rejects(() =>
-        runPgMigrations(pg.db, { migrationsFolder, advisoryLock: "app:fail:lock" }, fakePool),
+        runPgMigrations(pg.db, { migrationsFolder, advisoryLock: "app:fail:lock" }),
       );
-      assert.equal(events[0], "reserve");
-      assert.match(events[1] ?? "", /pg_advisory_lock.*args:app:fail:lock/);
-      assert.match(events[2] ?? "", /pg_advisory_unlock.*args:app:fail:lock/);
-      assert.equal(events[3], "release");
+      assert.match(events[0] ?? "", /pg_advisory_xact_lock.*app:fail:lock/);
+      const history = await pg.pglite.query<{ count: string }>(
+        "select count(*)::text as count from drizzle.__drizzle_migrations",
+      );
+      assert.equal(history.rows[0]?.count, "2");
     } finally {
       await pg.close();
     }

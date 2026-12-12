@@ -41,6 +41,9 @@ function parseSortItem(item: SortInputItem): { field: string; direction: SortDir
     return { field: trimmed, direction: "asc" };
   }
 
+  if (!item || typeof item !== "object" || typeof item.field !== "string") return null;
+  if (item.direction !== undefined && item.direction !== "asc" && item.direction !== "desc")
+    return null;
   const field = item.field.trim();
   if (!field) return null;
   const direction: SortDirection = item.direction === "desc" ? "desc" : "asc";
@@ -71,7 +74,10 @@ export function resolveOrderBy<TColumns extends Readonly<Record<string, Column |
 
   for (const rawItem of items) {
     const parsed = parseSortItem(rawItem);
-    if (!parsed) continue;
+    if (!parsed) {
+      if (options.strict) throw new TypeError("Invalid sort field or direction.");
+      continue;
+    }
     if (!Object.hasOwn(allowedColumns, parsed.field)) {
       if (options.strict) {
         throw new Error(`Sort field "${parsed.field}" is not allowed.`);

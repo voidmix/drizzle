@@ -1,4 +1,11 @@
-import { getTableColumns, sql, type Column, type SQL, type Table } from "drizzle-orm";
+import {
+  getTableColumns,
+  sql,
+  type Column,
+  type InferInsertModel,
+  type SQL,
+  type Table,
+} from "drizzle-orm";
 import type { Simplify } from "type-fest";
 
 export type TableColumnsMap<TTable extends Table> = TTable["_"]["columns"];
@@ -56,7 +63,7 @@ export function resolveTableColumnKey<TTable extends Table>(
 }
 
 /**
- * Generates an `onConflictDoUpdate({ set })` object updating every column except `excludeKeys`
+ * Generates an `onConflictDoUpdate({ set })` object updating writable columns except `excludeKeys`
  * using `excluded."<column_name>"`. Works for both PostgreSQL and SQLite.
  */
 export function conflictUpdateColumns<
@@ -65,17 +72,17 @@ export function conflictUpdateColumns<
 >(
   table: TTable,
   excludeKeys: TExclude = [] as unknown as TExclude,
-): Record<Exclude<keyof TableColumnsMap<TTable>, TExclude[number]>, SQL> {
+): Record<Exclude<keyof InferInsertModel<TTable>, TExclude[number]>, SQL> {
   const excluded = new Set<PropertyKey>(excludeKeys);
   const columns = getTableColumns(table) as Record<string, Column>;
   const set: Record<string, SQL> = {};
   for (const [key, col] of Object.entries(columns)) {
-    if (excluded.has(key)) continue;
+    if (excluded.has(key) || col.generated || col.generatedIdentity?.type === "always") continue;
     if (col.name.includes("\0")) {
       throw new Error(`Invalid NUL byte in column name "${col.name}"`);
     }
     const escapedName = col.name.replaceAll('"', '""');
     set[key] = sql.raw(`excluded."${escapedName}"`);
   }
-  return set as Record<Exclude<keyof TableColumnsMap<TTable>, TExclude[number]>, SQL>;
+  return set as Record<Exclude<keyof InferInsertModel<TTable>, TExclude[number]>, SQL>;
 }

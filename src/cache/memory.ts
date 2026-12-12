@@ -1,4 +1,4 @@
-import type { CacheSetOptions, CacheStore } from "./store.js";
+import { detachReads, type CacheSetOptions, type CacheStore } from "./store.js";
 
 export interface MemoryCacheOptions {
   /** Maximum number of entries retained before LRU eviction (default: 1000). */
@@ -77,7 +77,7 @@ export function createMemoryCache(options: MemoryCacheOptions = {}): MemoryCache
     return true;
   };
 
-  return {
+  const cache: MemoryCache = {
     get<T>(key: string): T | undefined {
       const entry = entries.get(key);
       if (!entry) {
@@ -97,6 +97,8 @@ export function createMemoryCache(options: MemoryCacheOptions = {}): MemoryCache
     },
 
     set<T>(key: string, value: T, setOpts?: CacheSetOptions): void {
+      // An explicit write supersedes any older pending cache fills.
+      detachReads(cache, { key });
       if (entries.has(key)) {
         removeKey(key);
       }
@@ -126,12 +128,14 @@ export function createMemoryCache(options: MemoryCacheOptions = {}): MemoryCache
     },
 
     delete(key: string): void {
+      detachReads(cache, { key });
       if (removeKey(key)) {
         counters.invalidations += 1;
       }
     },
 
     invalidateTag(tag: string): void {
+      detachReads(cache, { tags: new Set([tag]) });
       const keys = tagIndex.get(tag);
       if (!keys) return;
       tagIndex.delete(tag);
@@ -143,6 +147,7 @@ export function createMemoryCache(options: MemoryCacheOptions = {}): MemoryCache
     },
 
     clear(): void {
+      detachReads(cache);
       entries.clear();
       tagIndex.clear();
     },
@@ -155,4 +160,5 @@ export function createMemoryCache(options: MemoryCacheOptions = {}): MemoryCache
       return { ...counters };
     },
   };
+  return cache;
 }

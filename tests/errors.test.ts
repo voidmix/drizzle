@@ -86,3 +86,27 @@ test("orThrow and DbNotFoundError unwrap sync and async values or throw cleanly"
     (err: unknown) => isNotFoundError(err) && err.entity === "User" && err.message === "Gone",
   );
 });
+
+test("withDbRetry normalizes invalid attempt limits and preserves the last error", async () => {
+  for (const [maxAttempts, expected] of [
+    [NaN, 3],
+    [Infinity, 3],
+    [2.9, 2],
+    [0, 1],
+  ] as const) {
+    const transient = Object.assign(new Error("retry"), { code: "40001" });
+    let attempts = 0;
+    await assert.rejects(
+      withDbRetry(
+        () => {
+          attempts++;
+          if (attempts > 3) throw new Error("unbounded retry");
+          throw transient;
+        },
+        { maxAttempts, baseDelayMs: 1, maxDelayMs: 1 },
+      ),
+      (error: unknown) => error === transient,
+    );
+    assert.equal(attempts, expected);
+  }
+});

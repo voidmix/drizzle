@@ -1,3 +1,10 @@
 export * from "./loader.js";
 export * from "./memory.js";
-export * from "./store.js";
+export {
+  cachedQuery,
+  createNamespacedCache,
+  invalidateTags,
+  type CachedQueryOptions,
+  type CacheSetOptions,
+  type CacheStore,
+} from "./store.js";

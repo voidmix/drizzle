@@ -174,3 +174,49 @@ test("createBatchLoader and createByIdLoader coalesce N+1 queries against real P
     await pg.close();
   }
 });
+
+test("namespace boundaries separate colon keys, child paths, literal delimiters and tags", async () => {
+  const root = createMemoryCache();
+  const org = createNamespacedCache(root, "org");
+  const child = createNamespacedCache(org, "finance");
+  const separate = createNamespacedCache(root, "org:finance");
+  const slash = createNamespacedCache(root, "org/finance");
+  const escaped = createNamespacedCache(root, "org%3Afinance");
+  await org.set("finance:report", 1, { tags: ["finance:reports"] });
+  await cachedQuery(child, { key: "report", tags: ["reports"] }, () => 2);
+  await separate.set("report", 3, { tags: ["reports"] });
+  await slash.set("report", 4);
+  await escaped.set("report", 5);
+  const values = () =>
+    Promise.all([
+      org.get("finance:report"),
+      child.get("report"),
+      separate.get("report"),
+      slash.get("report"),
+      escaped.get("report"),
+    ]);
+  assert.deepEqual(await values(), [1, 2, 3, 4, 5]);
+  await invalidateTags(separate, ["reports"]);
+  assert.deepEqual(await values(), [1, 2, undefined, 4, 5]);
+  await org.clear?.();
+  assert.deepEqual(await values(), [undefined, undefined, undefined, 4, 5]);
+});
+
+test("manual writes supersede pending cache fills, including namespace aliases", async () => {
+  const root = createMemoryCache();
+  for (const store of [root, createNamespacedCache(root, "org")]) {
+    let finish!: (value: string) => void;
+    const gate = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const old = cachedQuery(store, { key: "item" }, () => gate);
+    await Promise.resolve();
+    const writer = store === root ? root : createNamespacedCache(root, "org");
+    await writer.set("item", "updated");
+    const next = cachedQuery(store, { key: "item" }, () => "unexpected miss");
+    finish("old");
+    assert.equal(await old, "old");
+    assert.equal(await next, "updated");
+    assert.equal(await store.get("item"), "updated");
+  }
+});

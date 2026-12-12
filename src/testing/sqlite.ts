@@ -26,11 +26,12 @@ export function createTestSqlite<TRelations extends AnyRelations = EmptyRelation
     ...(options.relations !== undefined ? { relations: options.relations } : {}),
     ...(options.logger !== undefined ? { logger: options.logger } : {}),
   });
-  if (options.ddl) {
-    client.raw.exec(options.ddl);
+  try {
+    if (options.ddl) client.raw.exec(options.ddl);
+    if (options.migrationsFolder) client.migrate(options.migrationsFolder);
+    return client;
+  } catch (error) {
+    client.close();
+    throw error;
   }
-  if (options.migrationsFolder) {
-    client.migrate(options.migrationsFolder);
-  }
-  return client;
 }

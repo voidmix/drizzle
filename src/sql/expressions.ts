@@ -96,7 +96,15 @@ export const power = (base: SQLWrapper, exponent: SQLWrapper | number): SQL<numb
   sql<number>`POWER(${base}, ${exponent})`.mapWith(Number);
 export const sqrt = (expr: SQLWrapper): SQL<number> => sql<number>`SQRT(${expr})`.mapWith(Number);
 
-export const currentTimestamp = (): SQL<Date> => sql<Date>`CURRENT_TIMESTAMP`;
+export const currentTimestamp = (): SQL<Date> =>
+  sql<Date>`CURRENT_TIMESTAMP`.mapWith((value) => {
+    if (value instanceof Date) return value;
+    const raw = String(value);
+    // SQLite CURRENT_TIMESTAMP has no offset and is always UTC.
+    return new Date(
+      /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(raw) ? raw.replace(" ", "T") + "Z" : raw,
+    );
+  });
 export const currentDate = (): SQL<string> => sql<string>`CURRENT_DATE`;
 export const currentTime = (): SQL<string> => sql<string>`CURRENT_TIME`;
 export const literal = <T>(value: T): SQL<T> => sql<T>`${value}`;

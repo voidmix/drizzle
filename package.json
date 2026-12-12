@@ -97,8 +97,8 @@
     "format": "oxfmt --write .",
     "format:check": "oxfmt --check .",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
-    "test": "bun run build && bun test tests",
-    "publint": "publint --strict",
+    "test": "bun run build && bun test tests && node --test integration/*.test.mjs",
+    "publint": "publint --strict --pack false",
     "check": "bun run lint && bun run format:check && bun run typecheck && bun run test && bun run publint",
     "release": "node scripts/release.mjs",
     "prepack": "bun run build"

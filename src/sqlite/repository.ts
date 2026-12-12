@@ -1,4 +1,4 @@
-import { eq, type InferInsertModel, type InferSelectModel, type SQL } from "drizzle-orm";
+import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Simplify } from "type-fest";
 import {
@@ -6,6 +6,7 @@ import {
   createRepoHelpers,
   requireFound,
   type DialectReadOptions,
+  type RepositoryUpdateOptions,
   type DialectRepositoryMethods,
   type DialectRepositoryOptions,
 } from "../core/_internal.js";
@@ -25,8 +26,10 @@ import {
   sqliteUpsert,
   type SqliteDatabaseHandle,
   type SqliteTransactionClient,
+  type SyncResult,
   type SqliteUpsertOptions,
 } from "./queries.js";
+import { runSync } from "./sync.js";
 
 export type SqliteReadOptions = DialectReadOptions;
 export type SqliteRepositoryOptions<
@@ -42,7 +45,7 @@ export interface SqliteRepository<
   readonly db: SqliteDatabaseHandle;
   readonly table: TTable;
   /** Runs `fn` inside a synchronous SQLite transaction (supports nested savepoints). */
-  inTransaction<T>(fn: (repo: this) => T): T;
+  inTransaction<T>(fn: (repo: this) => SyncResult<T>): T;
   /** Extends the repository with custom domain methods (supports chaining). */
   extend<TExtra extends Record<string, unknown>>(
     factory: (base: this) => TExtra,
@@ -61,12 +64,7 @@ export function createSqliteRepository<
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
 
-  const h = createRepoHelpers(
-    table,
-    options,
-    () => new Date().toISOString(),
-    "createSqliteRepository",
-  );
+  const h = createRepoHelpers(table, options, "createSqliteRepository");
 
   function buildRepo<TExtra extends Record<string, unknown>>(
     extensions: ReadonlyArray<(base: never) => Record<string, unknown>>,
@@ -75,8 +73,8 @@ export function createSqliteRepository<
       client,
       db: client.db,
       table,
-      inTransaction<T>(fn: (repo: typeof this) => T): T {
-        return client.transaction(() => fn(this));
+      inTransaction<T>(fn: (repo: typeof this) => SyncResult<T>): T {
+        return client.transaction(() => runSync(fn, this));
       },
       extend<TNext extends Record<string, unknown>>(factory: (current: typeof this) => TNext) {
         return buildRepo<TExtra & TNext>([
@@ -146,7 +144,8 @@ export function createSqliteRepository<
         ) as never;
       },
       upsertOne: (row, upsertOpts = {}) =>
-        base.upsert([row], { ...upsertOpts, returning: true })[0]!,
+        base.upsert([row], { ...upsertOpts, returning: true })[0] ??
+        base.findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true }),
       updateById(id, patch, readOpts) {
         const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
         if (Object.keys(stamped).length === 0) return base.findById(id, readOpts);
@@ -167,19 +166,8 @@ export function createSqliteRepository<
           base.updateById(id, patch, readOpts),
           readOpts?.message ?? `Record not found for id "${String(id)}"`,
         ),
-      updateMany(updateOpts: {
-        where: SQL;
-        set: Partial<TInsert> | Record<string, unknown>;
-        limit?: number | undefined;
-        orderBy?: SQL | SQLiteColumn | readonly (SQL | SQLiteColumn)[] | undefined;
-        includeDeleted?: boolean | undefined;
-        returning?: boolean | undefined;
-      }): never {
-        return sqliteUpdateMany(
-          client,
-          table,
-          h.buildUpdateManyOpts(updateOpts as never) as never,
-        ) as never;
+      updateMany(updateOpts: RepositoryUpdateOptions<TTable, SQLiteColumn>): never {
+        return sqliteUpdateMany(client, table, h.buildUpdateManyOpts(updateOpts) as never) as never;
       },
       deleteById(id) {
         return (

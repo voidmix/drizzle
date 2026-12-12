@@ -23,13 +23,15 @@ import {
   prepareCursorQuery,
   prepareIdChunks,
   prepareUpsertPlan,
+  requireWriteWhere,
   type DialectBatchInsertOptions,
   type DialectCursorPaginateOptions,
   type DialectFindManyOptions,
   type DialectUpdateManyBaseOptions,
   type DialectUpsertOptions,
 } from "../core/_internal.js";
-import { clampLimit, type CursorPage } from "../core/pagination.js";
+import { buildCursorPage, encodeCursor, clampLimit, type CursorPage } from "../core/pagination.js";
+import { extractKeysetCursor } from "../sql/cursor.js";
 import { whereAll } from "../sql/expressions.js";
 import { extractAffectedRowCount } from "../sql/utils.js";
 
@@ -64,7 +66,7 @@ export async function pgCountRows<TTable extends PgTable>(
   table: TTable,
   where?: SQL,
 ): Promise<number> {
-  const base = db.select({ count: sql<number>`count(*)::int` }).from(table as PgTable);
+  const base = db.select({ count: sql<number>`count(*)` }).from(table as PgTable);
   const rows = where ? await base.where(where) : await base;
   return Number(rows[0]?.count ?? 0);
 }
@@ -154,6 +156,23 @@ export async function pgCursorPaginate<TTable extends PgTable>(
   options: PgCursorPaginateOptions<TTable>,
 ): Promise<CursorPage<InferSelectModel<TTable>>> {
   const { limit, where, orderBy } = prepareCursorQuery(options);
+  const timestamps = options.orderBy.filter(({ column }) => column.columnType === "PgTimestamp");
+  if (timestamps.length) {
+    // Keep the original row codecs intact and only use the lossless projection for the cursor.
+    const precise = Object.fromEntries(
+      timestamps.map(({ key, column }) => [key, sql<string | null>`cast(${column} as text)`]),
+    );
+    const rows = await db
+      .select({ item: options.table as PgTable, precise })
+      .from(options.table as PgTable)
+      .where(where)
+      .orderBy(...orderBy)
+      .limit(limit + 1);
+    const page = buildCursorPage(rows, limit, ({ item, precise: values }) =>
+      encodeCursor(extractKeysetCursor({ ...item, ...values }, options.orderBy)),
+    );
+    return { ...page, items: page.items.map(({ item }) => item as InferSelectModel<TTable>) };
+  }
   const base = db.select().from(options.table as PgTable);
   const filtered = where ? base.where(where) : base;
   const rows = (await filtered
@@ -181,7 +200,7 @@ export async function pgBatchInsert<TTable extends PgTable>(
   };
 
   if (chunks.length === 1) {
-    await insertChunk(db, chunks[0]!);
+    await insertChunk(db, chunks.items);
   } else {
     await db.transaction(async (tx) => {
       for (const chunk of chunks) await insertChunk(tx, chunk);
@@ -236,7 +255,7 @@ export async function pgUpsert<TTable extends PgTable>(
       : extractAffectedRowCount(await conflictQuery);
   };
 
-  if (chunks.length === 1) return execChunk(db, chunks[0]!);
+  if (chunks.length === 1) return execChunk(db, chunks.items);
 
   const returned: InferSelectModel<TTable>[] = [];
   let affected = 0;
@@ -265,39 +284,32 @@ export async function pgUpdateMany<TTable extends PgTable>(
   table: TTable,
   options: PgUpdateManyBaseOptions<TTable> & { returning?: boolean | undefined },
 ): Promise<number | InferSelectModel<TTable>[]> {
+  const where = requireWriteWhere(options.where);
   if (Object.keys(options.set).length === 0) return options.returning ? [] : 0;
 
-  const execUpdate = async (exec: PgExecutor, where: SQL) => {
-    const query = exec
-      .update(table)
-      .set(options.set as never)
-      .where(where);
-    return options.returning
-      ? ((await query.returning()) as unknown as InferSelectModel<TTable>[])
-      : extractAffectedRowCount(await query);
-  };
-
-  if (options.limit === undefined) return execUpdate(db, options.where);
-
-  if (!options.idColumn) {
-    throw new Error("pgUpdateMany requires `idColumn` when `limit` is specified.");
-  }
-  const idColumn = options.idColumn;
-  const cap = normalizeNonNegativeInt(options.limit, 0);
-  if (cap === 0) return options.returning ? [] : 0;
-
-  return db.transaction(async (tx) => {
+  let effectiveWhere = where;
+  if (options.limit !== undefined) {
+    const { idColumn } = options;
+    if (!idColumn) throw new Error("pgUpdateMany requires `idColumn` when `limit` is specified.");
+    const cap = normalizeNonNegativeInt(options.limit, 0);
+    if (cap === 0) return options.returning ? [] : 0;
     const orderList = normalizeOrderBy(options.orderBy);
-    const idQuery = tx
+    const ids = db
       .select({ id: idColumn })
       .from(table as PgTable)
-      .where(options.where);
-    const orderedIds = orderList.length > 0 ? idQuery.orderBy(...orderList) : idQuery;
-    const ids = (await orderedIds.limit(cap)).map((r) => r.id);
-    if (ids.length === 0) return options.returning ? [] : 0;
-    // Re-verify options.where inside the transaction to prevent TOCTOU updates.
-    return execUpdate(tx, whereAll(inArray(idColumn, ids as never[]), options.where)!);
-  });
+      .where(where);
+    const ordered = orderList.length ? ids.orderBy(...orderList) : ids;
+    // Keep the predicate on the outer update as well, so changed rows are rechecked.
+    effectiveWhere = whereAll(inArray(idColumn, ordered.limit(cap)), where)!;
+  }
+
+  const query = db
+    .update(table)
+    .set(options.set as never)
+    .where(effectiveWhere);
+  return options.returning
+    ? ((await query.returning()) as unknown as InferSelectModel<TTable>[])
+    : extractAffectedRowCount(await query);
 }
 
 export async function pgDeleteByIds<TTable extends PgTable, TId>(
@@ -315,7 +327,7 @@ export async function pgDeleteByIds<TTable extends PgTable, TId>(
     return extractAffectedRowCount(await exec.delete(table).where(condition));
   };
 
-  if (chunks.length === 1) return deleteChunk(db, chunks[0]!);
+  if (chunks.length === 1) return deleteChunk(db, chunks.items);
 
   let deleted = 0;
   await db.transaction(async (tx) => {
@@ -329,7 +341,7 @@ export async function pgDeleteWhere<TTable extends PgTable>(
   table: TTable,
   where: SQL,
 ): Promise<number> {
-  return extractAffectedRowCount(await db.delete(table).where(where));
+  return extractAffectedRowCount(await db.delete(table).where(requireWriteWhere(where)));
 }
 
 /**

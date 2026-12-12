@@ -1,6 +1,6 @@
 # @voidmix/drizzle
 
-Type-safe **Drizzle ORM v1** & **Drizzle Kit** DX toolkit for **PostgreSQL** and **Node 22+ / Bun built-in SQLite (`node:sqlite`)**.
+Type-safe **Drizzle ORM v1** & **Drizzle Kit** DX toolkit for **PostgreSQL** and **Node 22.16+ / Bun built-in SQLite (`node:sqlite`)**.
 
 - **Zero runtime dependencies** (`dependencies: {}`; `type-fest` is dev-only and inlined into `.d.ts`)
 - **Pure tree-shakeable ESM** (`"sideEffects": false`) — no prototype monkey-patching
@@ -35,7 +35,7 @@ bun add -d drizzle-kit                # for @voidmix/drizzle/kit
 bun add -d @electric-sql/pglite       # for @voidmix/drizzle/testing/pg
 ```
 
-> Works identically with `pnpm`, `npm`, or `yarn` on **Node >= 22** and **Bun >= 1.4**.
+> The core and PostgreSQL entrypoints target Node 22+. For the built-in SQLite client use Node 22.16+ on the 22.x line or Node 24+, or Bun 1.4+. Node 22.16 introduced [SQLite backups and array results](https://nodejs.org/download/release/v22.16.0/docs/api/sqlite.html).
 
 ## Quick Start
 
@@ -242,13 +242,14 @@ await pg.migrate({
   advisoryLock: true, // default: true (or pass a custom lock key string)
   verifyConnection: true,
 });
-// Or standalone (also works with PGlite / Neon / node-postgres handles):
-await runPgMigrations(pg.db, { migrationsFolder: "./drizzle" }, pg.sql);
+// Or standalone (also works with PGlite / Neon WebSockets / node-postgres handles):
+await runPgMigrations(pg.db, { migrationsFolder: "./drizzle" });
 
 // SQLite: auto-migrate on open, or hot-backup before migrating
 import { createSqliteClient, runSqliteMigrations } from "@voidmix/drizzle/sqlite";
 
-const sqlite = createSqliteClient({ path: "./data/app.db", migrationsFolder: "./drizzle" });
+// Leave migrationsFolder unset at startup when the backup must capture the previous schema.
+const sqlite = createSqliteClient({ path: "./data/app.db" });
 await runSqliteMigrations(sqlite, {
   migrationsFolder: "./drizzle",
   backupBeforeMigrate: true, // writes `<dbPath>.pre-migrate-<ts>.bak` before DDL
@@ -296,12 +297,38 @@ const sqlite = createTestSqlite({ ddl: "CREATE TABLE ...", relations });
 - **Safe dynamic queries**: `resolveOrderBy` strictly whitelists sortable columns via `Object.hasOwn`; `buildKeysetCursor` ignores inherited prototype keys; `contains` / `startsWith` / `endsWith` / `pgIContains` escape `%`, `_`, `\`; `formatFtsMatchQuery` neutralizes FTS5 operators.
 - **Minimal round-trips & memory**: single-chunk `batchInsert` / `upsert` / `deleteByIds` skip redundant `BEGIN`/`COMMIT` RTTs; non-returning `updateMany` / `deleteByIds` / `deleteWhere` / `deleteById` read driver-native affected counts (`O(1)` wire & memory); `findManyAndCount` short-circuits `COUNT(*)` when `offset === 0 && items.length < limit`; `repo.findMany()` runs only the `SELECT` query.
 
+## Behavior to check when upgrading to 0.3.2
+
+- SQLite transaction callbacks must finish synchronously. Native async functions are rejected before invocation. Returning a thenable rolls back the transaction but cannot cancel work already scheduled by a callback.
+- PostgreSQL migrations acquire a transaction advisory lock on the migration connection, including with a single-connection pool. The legacy third pool argument remains accepted. Use a transaction-capable driver for locked migrations. `pg.transaction()` retries serialization failures and deadlocks by default. Supply `shouldRetry` only when other errors are safe to replay.
+- `updateMany` and `deleteWhere` require an explicit SQL condition. To intentionally affect all rows, use `` sql`1 = 1` ``. Update values are checked against the table columns and can include SQL expressions.
+- Repository upserts preserve the configured ID, creation time and soft-delete marker on conflict. `excludeFromUpdate` adds to those exclusions. Use `restoreById` to restore a record. Database-generated columns are omitted from conflict updates. Other omitted columns still take their insert defaults. When a conflict does nothing, `upsertOne` reads the existing record by the conflict columns. Supply their values for this fallback.
+- Finish each keyset order with a unique tie-breaker. Pagination follows the database's default NULL ordering. The PG paginator preserves fractional timestamp precision in its cursor while returning normal Drizzle rows. Restart pagination if a cursor from an older version already lost precision.
+- SQLite repositories use ISO strings for TEXT timestamps, epoch milliseconds for plain INTEGER columns, and Drizzle's seconds or milliseconds conversion for `timestamp` and `timestamp_ms`. An explicit `undefined` receives the automatic timestamp. An explicit `null` is preserved.
+- Cache namespaces now encode each segment separately. Names containing special characters (including a trailing colon) and nested namespaces use new keys. Evict old entries from persistent stores when upgrading to avoid serving stale keys. Clearing a namespace also clears its descendants.
+- Batch loaders compare keys by identity unless you supply `cacheKeyFn`. Use `maxConcurrentBatches` to limit parallel calls. Namespaced `clear()` requires tag support. Await `invalidateTags` after commit to detach pending reads in this process. Shared caches across processes require backend coordination for equivalent guarantees.
+
 ## Development
 
 ```bash
 bun install
-bun run check   # oxlint + oxfmt --check + tsc + tsdown + bun test + publint --strict
+bun run check   # lint, format, types, build, Bun tests, Node integration tests and publint
 ```
+
+The PostgreSQL integration test starts a disposable cluster on a private Unix socket. It skips locally when `initdb` or `pg_ctl` is unavailable, on Windows or when running as root.
+
+## Releasing
+
+Preview the target with `bun run release current --dry-run` or `bun run release patch --dry-run`. A preview only resolves the version and checks local tag availability. It does not push or query npm.
+
+From a clean `main` checkout, choose one command. **Each command below pushes to origin and starts publishing.**
+
+- `bun run release current` tags the committed version in `package.json`. Use this when the version was already updated in the changeset.
+- `bun run release patch`, `minor`, or `major` increments the committed version. An explicit version such as `bun run release 1.0.0-rc.1` also works.
+
+The script checks the candidate version, commits a version change if needed, then pushes the branch and tag atomically. If the push fails, inspect the local tag and remote branch before retrying the push.
+
+The Publish workflow checks the exact tag and its ancestry on `main`. Configure [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) for `publish.yml` and the `npm` environment. Stable releases use the default npm channel. Prereleases use `next` and are marked as prereleases on GitHub. Retry a failed workflow using the original tag. If npm already has that version from the same commit, the workflow skips publishing and can finish creating the GitHub Release.
 
 ## License
 

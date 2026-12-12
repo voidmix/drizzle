@@ -106,3 +106,19 @@ test("built subpath exports isolate drivers transitively and never reference unr
     false,
   );
 });
+
+test("every published entry points to non-empty JS and types inside the declared dist directory", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(distDir, "../package.json"), "utf8")) as {
+    files: string[];
+    exports: Record<string, { import: string; types: string }>;
+  };
+  assert.ok(pkg.files.includes("dist"));
+  for (const [name, entry] of Object.entries(pkg.exports)) {
+    for (const file of [entry.import, entry.types]) {
+      assert.ok(file.startsWith("./dist/"), name);
+      const resolved = path.resolve(distDir, "..", file);
+      assert.ok(resolved.startsWith(distDir + path.sep), file);
+      assert.ok(fs.statSync(resolved).size > 0, file);
+    }
+  }
+});

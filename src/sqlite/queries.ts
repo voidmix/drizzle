@@ -21,6 +21,7 @@ import {
   prepareCursorQuery,
   prepareIdChunks,
   prepareUpsertPlan,
+  requireWriteWhere,
   type DialectBatchInsertOptions,
   type DialectCursorPaginateOptions,
   type DialectFindManyOptions,
@@ -35,10 +36,12 @@ import { extractAffectedRowCount } from "../sql/utils.js";
 export type SqliteDatabaseHandle<TRelations extends AnyRelations = AnyRelations> =
   SQLiteAsyncDatabase<"sync", unknown, TRelations>;
 
+export type SyncResult<T> = T extends PromiseLike<unknown> ? never : T;
+
 /** Minimal synchronous transaction client contract accepted by SQLite query & repository helpers. */
 export interface SqliteTransactionClient<TRelations extends AnyRelations = AnyRelations> {
   readonly db: SqliteDatabaseHandle<TRelations>;
-  transaction<T>(fn: () => T): T;
+  transaction<T>(fn: () => SyncResult<T>): T;
 }
 
 export type SqliteFindManyOptions<TTable extends SQLiteTable> = DialectFindManyOptions<
@@ -99,11 +102,13 @@ export function sqliteFindMany<TTable extends SQLiteTable>(
   options: SqliteFindManyOptions<TTable>,
 ): InferSelectModel<TTable>[] {
   const ordered = buildSqliteSelectQuery(db, options);
+  const offset = normalizeNonNegativeInt(options.offset, 0);
   const limited =
     options.limit !== undefined
       ? ordered.limit(clampLimit(options.limit, { defaultLimit: 50, maxLimit: 10_000 }))
-      : ordered;
-  const offset = normalizeNonNegativeInt(options.offset, 0);
+      : offset > 0
+        ? ordered.limit(-1)
+        : ordered;
   const finalQuery = offset > 0 ? limited.offset(offset) : limited;
   return finalQuery.all() as unknown as InferSelectModel<TTable>[];
 }
@@ -179,7 +184,7 @@ export function sqliteBatchInsert<TTable extends SQLiteTable>(
   };
 
   if (chunks.length === 1) {
-    insertChunk(chunks[0]!);
+    insertChunk(chunks.items);
   } else {
     client.transaction(() => {
       for (const chunk of chunks) insertChunk(chunk);
@@ -233,7 +238,7 @@ export function sqliteUpsert<TTable extends SQLiteTable>(
       : extractAffectedRowCount(conflictQuery.run());
   };
 
-  if (chunks.length === 1) return execChunk(chunks[0]!);
+  if (chunks.length === 1) return execChunk(chunks.items);
 
   const returned: InferSelectModel<TTable>[] = [];
   let affected = 0;
@@ -262,39 +267,33 @@ export function sqliteUpdateMany<TTable extends SQLiteTable>(
   table: TTable,
   options: SqliteUpdateManyBaseOptions<TTable> & { returning?: boolean | undefined },
 ): number | InferSelectModel<TTable>[] {
+  const where = requireWriteWhere(options.where);
   if (Object.keys(options.set).length === 0) return options.returning ? [] : 0;
 
-  return client.transaction(() => {
-    let effectiveWhere: SQL = options.where;
+  let effectiveWhere = where;
+  if (options.limit !== undefined) {
+    const { idColumn } = options;
+    if (!idColumn)
+      throw new Error("sqliteUpdateMany requires `idColumn` when `limit` is specified.");
+    const cap = normalizeNonNegativeInt(options.limit, 0);
+    if (cap === 0) return options.returning ? [] : 0;
+    const orderList = normalizeOrderBy(options.orderBy);
+    const ids = client.db
+      .select({ id: idColumn })
+      .from(table as SQLiteTable)
+      .where(where);
+    const ordered = orderList.length ? ids.orderBy(...orderList) : ids;
+    // Keep the predicate on the outer update as well, so changed rows are rechecked.
+    effectiveWhere = whereAll(inArray(idColumn, ordered.limit(cap)), where)!;
+  }
 
-    if (options.limit !== undefined) {
-      if (!options.idColumn) {
-        throw new Error("sqliteUpdateMany requires `idColumn` when `limit` is specified.");
-      }
-      const cap = normalizeNonNegativeInt(options.limit, 0);
-      if (cap === 0) return options.returning ? [] : 0;
-      const orderList = normalizeOrderBy(options.orderBy);
-      const idQuery = client.db
-        .select({ id: options.idColumn })
-        .from(table as SQLiteTable)
-        .where(options.where);
-      const orderedIds = orderList.length > 0 ? idQuery.orderBy(...orderList) : idQuery;
-      const ids = orderedIds
-        .limit(cap)
-        .all()
-        .map((r) => r.id);
-      if (ids.length === 0) return options.returning ? [] : 0;
-      effectiveWhere = whereAll(inArray(options.idColumn, ids as never[]), options.where)!;
-    }
-
-    const query = client.db
-      .update(table)
-      .set(options.set as never)
-      .where(effectiveWhere);
-    return options.returning
-      ? (query.returning().all() as unknown as InferSelectModel<TTable>[])
-      : extractAffectedRowCount(query.run());
-  });
+  const query = client.db
+    .update(table)
+    .set(options.set as never)
+    .where(effectiveWhere);
+  return options.returning
+    ? (query.returning().all() as unknown as InferSelectModel<TTable>[])
+    : extractAffectedRowCount(query.run());
 }
 
 export function sqliteDeleteByIds<TTable extends SQLiteTable, TId>(
@@ -312,7 +311,7 @@ export function sqliteDeleteByIds<TTable extends SQLiteTable, TId>(
     return extractAffectedRowCount(client.db.delete(table).where(condition).run());
   };
 
-  if (chunks.length === 1) return deleteChunk(chunks[0]!);
+  if (chunks.length === 1) return deleteChunk(chunks.items);
 
   let deleted = 0;
   client.transaction(() => {
@@ -326,5 +325,5 @@ export function sqliteDeleteWhere<TTable extends SQLiteTable>(
   table: TTable,
   where: SQL,
 ): number {
-  return extractAffectedRowCount(db.delete(table).where(where).run());
+  return extractAffectedRowCount(db.delete(table).where(requireWriteWhere(where)).run());
 }

@@ -10,12 +10,13 @@ import type {
   SQLiteColumn,
   SQLiteTable,
 } from "drizzle-orm/sqlite-core";
-import type { SqliteTransactionClient } from "./queries.js";
+import type { SqliteTransactionClient, SyncResult } from "./queries.js";
 import {
   createSqliteRepository,
   type SqliteRepository,
   type SqliteRepositoryOptions,
 } from "./repository.js";
+import { runSync } from "./sync.js";
 
 export interface SqliteMigrateSyncOptions {
   /** Path to Drizzle Kit v1 migrations directory (`<timestamp>_<name>/migration.sql` subdirectories). */
@@ -151,26 +152,37 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
     ? new DatabaseSync(options.path, { readOnly: true })
     : new DatabaseSync(options.path);
 
-  const fail = (message: string): never => {
+  try {
+    return initializeSqliteClient(raw, options, isMemory, readOnly);
+  } catch (error) {
     raw.close();
-    throw new Error(message);
-  };
+    throw error;
+  }
+}
 
+function initializeSqliteClient<TRelations extends AnyRelations>(
+  raw: DatabaseSync,
+  options: CreateSqliteClientOptions<TRelations>,
+  isMemory: boolean,
+  readOnly: boolean,
+): SqliteClient<TRelations> {
+  raw.exec(
+    options.foreignKeys === false ? "PRAGMA foreign_keys = OFF;" : "PRAGMA foreign_keys = ON;",
+  );
   if (!readOnly) {
     const useWal = !isMemory && (options.wal ?? true);
     if (useWal) raw.exec("PRAGMA journal_mode = WAL;");
-    if (options.foreignKeys ?? true) raw.exec("PRAGMA foreign_keys = ON;");
 
     const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
     if (typeof busyTimeoutMs !== "number" || !Number.isFinite(busyTimeoutMs) || busyTimeoutMs < 0) {
-      fail(`Invalid SQLite busyTimeoutMs: ${String(busyTimeoutMs)}`);
+      throw new Error(`Invalid SQLite busyTimeoutMs: ${String(busyTimeoutMs)}`);
     }
     if (busyTimeoutMs > 0) raw.exec(`PRAGMA busy_timeout = ${Math.floor(busyTimeoutMs)};`);
 
     const syncMode = options.synchronous ?? (useWal ? "NORMAL" : undefined);
     if (syncMode !== undefined) {
       if (!VALID_SYNCHRONOUS_MODES.has(syncMode)) {
-        fail(`Invalid SQLite synchronous PRAGMA mode: "${String(syncMode)}"`);
+        throw new Error(`Invalid SQLite synchronous PRAGMA mode: "${String(syncMode)}"`);
       }
       raw.exec(`PRAGMA synchronous = ${syncMode};`);
     }
@@ -183,7 +195,7 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
         !Number.isFinite(options.cacheSizeKb) ||
         options.cacheSizeKb <= 0
       ) {
-        fail(`Invalid SQLite cacheSizeKb: ${String(options.cacheSizeKb)}`);
+        throw new Error(`Invalid SQLite cacheSizeKb: ${String(options.cacheSizeKb)}`);
       }
       raw.exec(`PRAGMA cache_size = -${Math.floor(options.cacheSizeKb)};`);
     }
@@ -229,35 +241,26 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
         ...(integrityOk !== undefined ? { integrityOk } : {}),
       };
     },
-    transaction<T>(fn: () => T): T {
-      if (txDepth > 0) {
-        const savepoint = `sp_${txDepth}`;
-        txDepth += 1;
-        raw.exec(`SAVEPOINT ${savepoint}`);
-        try {
-          const result = fn();
-          raw.exec(`RELEASE SAVEPOINT ${savepoint}`);
-          return result;
-        } catch (error) {
-          raw.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-          raw.exec(`RELEASE SAVEPOINT ${savepoint}`);
-          throw error;
-        } finally {
-          txDepth -= 1;
-        }
-      }
-
-      txDepth = 1;
-      raw.exec("BEGIN IMMEDIATE");
+    transaction<T>(fn: () => SyncResult<T>): T {
+      const savepoint = txDepth > 0 ? `sp_${txDepth}` : undefined;
+      raw.exec(savepoint ? `SAVEPOINT ${savepoint}` : "BEGIN IMMEDIATE");
+      txDepth += 1;
       try {
-        const result = fn();
-        raw.exec("COMMIT");
+        const result = runSync(fn);
+        raw.exec(savepoint ? `RELEASE SAVEPOINT ${savepoint}` : "COMMIT");
         return result;
       } catch (error) {
-        raw.exec("ROLLBACK");
+        // ON CONFLICT ROLLBACK may have already ended the entire transaction.
+        if (raw.isTransaction === false) throw error;
+        if (savepoint) {
+          raw.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+          raw.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        } else {
+          raw.exec("ROLLBACK");
+        }
         throw error;
       } finally {
-        txDepth = 0;
+        txDepth -= 1;
       }
     },
     healthCheck() {
@@ -295,13 +298,8 @@ export function createSqliteClient<TRelations extends AnyRelations = EmptyRelati
   };
 
   if (options.migrationsFolder) {
-    if (readOnly) fail("Cannot run migrationsFolder on a readOnly SQLite client");
-    try {
-      client.migrate(options.migrationsFolder);
-    } catch (error) {
-      raw.close();
-      throw error;
-    }
+    if (readOnly) throw new Error("Cannot run migrationsFolder on a readOnly SQLite client");
+    client.migrate(options.migrationsFolder);
   }
 
   return client;

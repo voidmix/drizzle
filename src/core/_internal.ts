@@ -4,17 +4,17 @@ import {
   isNotNull,
   isNull,
   sql,
-  type Column,
+  Column,
   type InferInsertModel,
   type InferSelectModel,
-  type SQL,
+  SQL,
   type SQLWrapper,
   type Table,
 } from "drizzle-orm";
 import { conflictUpdateColumns, resolveTableColumnKey } from "../sql/columns.js";
 import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
 import { escapeLikePattern, whereAll } from "../sql/expressions.js";
-import { chunkArray, computeSafeBatchSize } from "../sql/utils.js";
+import { computeSafeBatchSize } from "../sql/utils.js";
 import { DbNotFoundError } from "./errors.js";
 import {
   buildCursorPage,
@@ -61,12 +61,18 @@ export interface DialectUpsertOptions<TTable extends Table, TIndexColumn> {
 
 export interface DialectUpdateManyBaseOptions<TTable extends Table, TColumn extends Column> {
   where: SQL;
-  set: Partial<InferInsertModel<TTable>> | Record<string, unknown>;
+  set: { [K in keyof InferInsertModel<TTable>]?: InferInsertModel<TTable>[K] | SQL };
   /** Optional row cap; requires `idColumn` when specified. */
   limit?: number | undefined;
   orderBy?: SQL | TColumn | readonly (SQL | TColumn)[] | undefined;
   idColumn?: TColumn | undefined;
 }
+
+export type RepositoryUpdateOptions<TTable extends Table, TColumn extends Column> = Omit<
+  DialectUpdateManyBaseOptions<TTable, TColumn>,
+  "idColumn"
+> &
+  DialectReadOptions & { returning?: boolean | undefined };
 
 export interface DialectRepositoryOptions<
   TTable extends Table,
@@ -162,12 +168,10 @@ export interface DialectRepositoryMethods<
     options?: DialectReadOptions & { message?: string | undefined },
   ): MaybePromise<InferSelectModel<TTable>, TMode>;
   updateMany(
-    options: Omit<DialectUpdateManyBaseOptions<TTable, TColumn>, "idColumn"> &
-      DialectReadOptions & { returning: true },
+    options: RepositoryUpdateOptions<TTable, TColumn> & { returning: true },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   updateMany(
-    options: Omit<DialectUpdateManyBaseOptions<TTable, TColumn>, "idColumn"> &
-      DialectReadOptions & { returning?: false | undefined },
+    options: RepositoryUpdateOptions<TTable, TColumn> & { returning?: false | undefined },
   ): MaybePromise<number, TMode>;
   deleteById(id: TId): MaybePromise<boolean, TMode>;
   deleteByIds(
@@ -243,22 +247,46 @@ export function normalizeNonNegativeInt(value: number | undefined, fallback: num
   return value !== undefined && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
 }
 
+export function requireWriteWhere(where: SQL): SQL {
+  if (!(where instanceof SQL) || !where.queryChunks.length) {
+    throw new TypeError("A non-empty where condition is required for bulk writes");
+  }
+  return where;
+}
+
+// Generate one slice at a time and keep the single-statement fast path.
+function planChunks<T>(items: readonly T[], requested: number | undefined, max: number) {
+  const size =
+    requested === undefined
+      ? max
+      : Number.isFinite(requested)
+        ? Math.min(max, Math.max(1, Math.floor(requested)))
+        : 1;
+  return {
+    length: Math.ceil(items.length / size),
+    items,
+    *[Symbol.iterator]() {
+      for (let i = 0; i < items.length; i += size) yield items.slice(i, i + size);
+    },
+  };
+}
+
 export function prepareBatchChunks<TTable extends Table, TRow>(
   table: TTable,
   rows: readonly TRow[],
   chunkSize: number | undefined,
   maxBindParams: number,
-): TRow[][] {
+) {
   const colCount = Object.keys(getTableColumns(table)).length;
-  return chunkArray(rows, chunkSize ?? computeSafeBatchSize(colCount, maxBindParams));
+  return planChunks(rows, chunkSize, computeSafeBatchSize(colCount, maxBindParams));
 }
 
 export function prepareIdChunks<TId>(
   ids: readonly TId[],
   chunkSize: number | undefined,
   maxBindParams: number,
-): TId[][] {
-  return chunkArray([...new Set(ids)], chunkSize ?? maxBindParams);
+) {
+  return planChunks([...new Set(ids)], chunkSize, maxBindParams);
 }
 
 export function prepareCursorQuery(options: {
@@ -364,15 +392,29 @@ export function buildIlikeExpr(
 }
 
 function normalizePaginate(rawPage: number, rawPageSize: number) {
-  const page = Math.max(1, Math.floor(rawPage));
+  const page = Math.max(1, normalizeNonNegativeInt(rawPage, 1));
   const pageSize = clampLimit(rawPageSize, { defaultLimit: 25, maxLimit: 200 });
   return { page, pageSize, offset: (page - 1) * pageSize };
+}
+
+// Convert the same clock reading independently for each lifecycle column.
+function stamp(column: Column | undefined, value: Date | string | number) {
+  if (column?.columnType === "SQLiteTimestamp" && typeof value === "string") {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime()))
+      throw new TypeError("Invalid SQLite timestamp from now()");
+    return date;
+  }
+  if (value instanceof Date) {
+    if (column?.columnType === "SQLiteInteger") return value.getTime();
+    if (column?.columnType === "SQLiteText") return value.toISOString();
+  }
+  return value;
 }
 
 export function createRepoHelpers<TTable extends Table>(
   table: TTable,
   options: DialectRepositoryOptions<TTable, Column, Column>,
-  defaultNow: () => Date | string | number,
   factoryName: string,
 ) {
   const idKey = options.idKey ?? resolveTableColumnKey(table, options.idColumn);
@@ -385,10 +427,27 @@ export function createRepoHelpers<TTable extends Table>(
   const deletedAtKey = options.deletedAtColumn
     ? resolveTableColumnKey(table, options.deletedAtColumn)
     : undefined;
-  const getNow = options.now ?? defaultNow;
-  const defaultUpsertExclude: (keyof TTable["_"]["columns"])[] = createdAtKey
-    ? [idKey, createdAtKey]
-    : [idKey];
+  const getNow = options.now ?? (() => new Date());
+  const defaultUpsertExclude: (keyof TTable["_"]["columns"])[] = [idKey];
+  if (createdAtKey) defaultUpsertExclude.push(createdAtKey);
+  if (deletedAtKey) defaultUpsertExclude.push(deletedAtKey);
+
+  // DO NOTHING RETURNING yields no row. Read back by the actual unique target, not necessarily id.
+  const conflictWhere = (row: InferInsertModel<TTable>, target: unknown = options.idColumn) => {
+    const columns = Array.isArray(target) ? target : [target];
+    const predicates = columns.map((column: unknown) => {
+      if (!(column instanceof Column))
+        throw new Error("Cannot read back an expression conflict target");
+      const key = resolveTableColumnKey(table, column);
+      const value = (row as Record<string, unknown>)[key as string];
+      if (value === undefined || value === null)
+        throw new Error("Missing upsert conflict key: " + String(key));
+      return eq(column, value);
+    });
+    const where = whereAll(...predicates);
+    if (!where) throw new Error("Missing upsert conflict target");
+    return where;
+  };
 
   const applySoftDeleteFilter = (
     where: SQL | undefined,
@@ -399,15 +458,13 @@ export function createRepoHelpers<TTable extends Table>(
   };
 
   const stampInsert = (row: Record<string, unknown>): Record<string, unknown> => {
-    let next = row;
-    let nowVal: Date | string | number | undefined;
-    if (createdAtKey && !((createdAtKey as string) in next)) {
-      nowVal = getNow();
-      next = { ...next, [createdAtKey]: nowVal };
-    }
-    if (updatedAtKey && !((updatedAtKey as string) in next)) {
-      next = { ...next, [updatedAtKey]: nowVal ?? getNow() };
-    }
+    const create = createdAtKey && row[createdAtKey as string] === undefined;
+    const update = updatedAtKey && row[updatedAtKey as string] === undefined;
+    if (!create && !update) return row;
+    const now = getNow();
+    const next = { ...row };
+    if (create) next[createdAtKey as string] = stamp(options.createdAtColumn, now);
+    if (update) next[updatedAtKey as string] = stamp(options.updatedAtColumn, now);
     return next;
   };
 
@@ -417,9 +474,9 @@ export function createRepoHelpers<TTable extends Table>(
       : rows;
 
   const stampUpdatedAt = (patch: Record<string, unknown>): Record<string, unknown> =>
-    !updatedAtKey || (updatedAtKey as string) in patch
+    !updatedAtKey || patch[updatedAtKey as string] !== undefined
       ? patch
-      : { ...patch, [updatedAtKey]: getNow() };
+      : { ...patch, [updatedAtKey]: stamp(options.updatedAtColumn, getNow()) };
 
   const buildLifecycleUpdate = (id: unknown, action: "softDelete" | "restore") => {
     if (!options.deletedAtColumn || !deletedAtKey) {
@@ -428,9 +485,9 @@ export function createRepoHelpers<TTable extends Table>(
     }
     const nowVal = getNow();
     const patch: Record<string, unknown> = {
-      [deletedAtKey]: action === "softDelete" ? nowVal : null,
+      [deletedAtKey]: action === "softDelete" ? stamp(options.deletedAtColumn, nowVal) : null,
     };
-    if (updatedAtKey) patch[updatedAtKey as string] = nowVal;
+    if (updatedAtKey) patch[updatedAtKey as string] = stamp(options.updatedAtColumn, nowVal);
     const where = whereAll(
       eq(options.idColumn, id),
       action === "softDelete"
@@ -506,23 +563,16 @@ export function createRepoHelpers<TTable extends Table>(
     returning?: boolean | undefined;
   }) => ({
     target: upsertOpts.target ?? options.idColumn,
-    excludeFromUpdate: upsertOpts.excludeFromUpdate ?? defaultUpsertExclude,
+    excludeFromUpdate: [...defaultUpsertExclude, ...(upsertOpts.excludeFromUpdate ?? [])],
     ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
     ...(upsertOpts.returning === false
       ? { returning: false as const }
       : { returning: true as const }),
   });
 
-  const buildUpdateManyOpts = (updateOpts: {
-    where: SQL;
-    set: Record<string, unknown>;
-    limit?: number | undefined;
-    orderBy?: unknown;
-    includeDeleted?: boolean | undefined;
-    returning?: boolean | undefined;
-  }) => ({
-    where: applySoftDeleteFilter(updateOpts.where, updateOpts.includeDeleted)!,
-    set: stampUpdatedAt(updateOpts.set),
+  const buildUpdateManyOpts = (updateOpts: RepositoryUpdateOptions<TTable, Column>) => ({
+    where: applySoftDeleteFilter(requireWriteWhere(updateOpts.where), updateOpts.includeDeleted)!,
+    set: Object.keys(updateOpts.set).length ? stampUpdatedAt(updateOpts.set) : updateOpts.set,
     idColumn: options.idColumn,
     ...(updateOpts.limit !== undefined ? { limit: updateOpts.limit } : {}),
     ...(updateOpts.orderBy ? { orderBy: updateOpts.orderBy } : {}),
@@ -539,6 +589,7 @@ export function createRepoHelpers<TTable extends Table>(
     buildFindManyOpts,
     buildPaginateOpts,
     buildCursorOpts,
+    conflictWhere,
     buildUpsertOpts,
     buildUpdateManyOpts,
   };

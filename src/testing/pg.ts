@@ -37,29 +37,34 @@ export async function createTestPg<TRelations extends AnyRelations = EmptyRelati
   ]);
 
   const pglite = new PGliteCtor();
-  const pgliteDb = drizzlePglite({
-    client: pglite,
-    ...(options.relations !== undefined ? { relations: options.relations } : {}),
-    ...(options.logger !== undefined ? { logger: options.logger } : {}),
-  }) as PgliteDatabase<TRelations>;
+  try {
+    const pgliteDb = drizzlePglite({
+      client: pglite,
+      ...(options.relations !== undefined ? { relations: options.relations } : {}),
+      ...(options.logger !== undefined ? { logger: options.logger } : {}),
+    }) as PgliteDatabase<TRelations>;
 
-  if (options.ddl) {
-    await pglite.exec(options.ddl);
-  }
-  if (options.migrationsFolder) {
-    const { migrate: migratePglite } = await import("drizzle-orm/pglite/migrator");
-    await migratePglite(pgliteDb, { migrationsFolder: options.migrationsFolder });
-  }
+    if (options.ddl) {
+      await pglite.exec(options.ddl);
+    }
+    if (options.migrationsFolder) {
+      const { migrate: migratePglite } = await import("drizzle-orm/pglite/migrator");
+      await migratePglite(pgliteDb, { migrationsFolder: options.migrationsFolder });
+    }
 
-  return {
-    db: pgliteDb as unknown as PgDatabaseHandle<TRelations>,
-    pgliteDb,
-    pglite,
-    async exec(sqlText: string) {
-      await pglite.exec(sqlText);
-    },
-    async close() {
-      await pglite.close();
-    },
-  };
+    return {
+      db: pgliteDb as unknown as PgDatabaseHandle<TRelations>,
+      pgliteDb,
+      pglite,
+      async exec(sqlText: string) {
+        await pglite.exec(sqlText);
+      },
+      async close() {
+        await pglite.close();
+      },
+    };
+  } catch (error) {
+    await pglite.close();
+    throw error;
+  }
 }

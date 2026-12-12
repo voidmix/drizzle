@@ -456,3 +456,21 @@ test("@voidmix/drizzle/sqlite repository: inTransaction, chained extend, created
     client.close();
   }
 });
+
+test("SQLite preserves the original constraint error after automatic rollback", () => {
+  const client = createTestSqlite({
+    ddl: "CREATE TABLE auto_rollback(id INTEGER PRIMARY KEY); INSERT INTO auto_rollback VALUES(1)",
+  });
+  try {
+    const duplicate = () => client.raw.exec("INSERT OR ROLLBACK INTO auto_rollback VALUES(1)");
+    for (const operation of [duplicate, () => client.transaction(duplicate)]) {
+      assert.throws(() => client.transaction(operation), /UNIQUE constraint failed/);
+      assert.equal(
+        client.transaction(() => 42),
+        42,
+      );
+    }
+  } finally {
+    client.close();
+  }
+});

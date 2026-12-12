@@ -10,7 +10,9 @@ export interface BatchLoaderOptions<TKey, TValue> {
   ) => Promisable<ReadonlyMap<TKey, TValue | null> | readonly (TValue | null | undefined)[]>;
   /** Maximum number of keys per batch invocation (default: 500). */
   maxBatchSize?: number | undefined;
-  /** Optional key serializer for deduplication (default: identity for primitives / `String(key)`). */
+  /** Optional bound across batches and microtask ticks (default: unlimited). */
+  maxConcurrentBatches?: number | undefined;
+  /** Defaults to Map key identity. Supply a serializer for value-based object keys. */
   cacheKeyFn?: ((key: TKey) => string) | undefined;
   /** Enable per-loader deduplication cache for the lifetime of the request (default: true). */
   cache?: boolean | undefined;
@@ -31,7 +33,8 @@ export interface BatchLoader<TKey, TValue> {
 
 interface QueuedItem<TKey, TValue> {
   key: TKey;
-  cacheKey: string;
+  cacheKey: TKey | string;
+  isCurrent: () => boolean;
   resolve: (value: TValue | null) => void;
   reject: (reason: unknown) => void;
 }
@@ -48,11 +51,17 @@ export function createBatchLoader<TKey, TValue>(
       ? Math.max(1, Math.floor(options.maxBatchSize))
       : 500;
   const useCache = options.cache ?? true;
-  const toCacheKey = options.cacheKeyFn ?? ((key: TKey) => String(key));
+  const toCacheKey = options.cacheKeyFn ?? ((key: TKey) => key);
+  const concurrency =
+    options.maxConcurrentBatches !== undefined && Number.isFinite(options.maxConcurrentBatches)
+      ? Math.max(1, Math.floor(options.maxConcurrentBatches))
+      : Infinity;
+  let active = 0;
 
-  const cache = new Map<string, Promise<TValue | null>>();
+  const cache = new Map<TKey | string, Promise<TValue | null>>();
   let queue: QueuedItem<TKey, TValue>[] = [];
   let scheduled = false;
+  let head = 0;
 
   const dispatchBatch = async (batch: QueuedItem<TKey, TValue>[]) => {
     const keys = batch.map((item) => item.key);
@@ -75,7 +84,7 @@ export function createBatchLoader<TKey, TValue>(
       }
     } catch (error) {
       for (const item of batch) {
-        if (useCache) {
+        if (useCache && item.isCurrent()) {
           cache.delete(item.cacheKey);
         }
         item.reject(error);
@@ -85,11 +94,19 @@ export function createBatchLoader<TKey, TValue>(
 
   const flush = () => {
     scheduled = false;
-    const pending = queue;
-    queue = [];
-    for (let i = 0; i < pending.length; i += maxBatchSize) {
-      const slice = pending.slice(i, i + maxBatchSize);
-      void dispatchBatch(slice);
+    const end = queue.length;
+    while (active < concurrency && head < end) {
+      const batch = queue.slice(head, Math.min(end, head + maxBatchSize));
+      head += batch.length;
+      active++;
+      void dispatchBatch(batch).finally(() => {
+        active--;
+        if (queue.length && !scheduled) flush();
+      });
+    }
+    if (head * 2 >= queue.length) {
+      queue = queue.slice(head);
+      head = 0;
     }
   };
 
@@ -101,13 +118,19 @@ export function createBatchLoader<TKey, TValue>(
         if (hit) return hit;
       }
 
-      const promise = new Promise<TValue | null>((resolve, reject) => {
-        queue.push({ key, cacheKey, resolve, reject });
-        if (!scheduled) {
-          scheduled = true;
-          queueMicrotask(flush);
-        }
+      const promise: Promise<TValue | null> = new Promise((resolve, reject) => {
+        queue.push({
+          key,
+          cacheKey,
+          resolve,
+          reject,
+          isCurrent: () => cache.get(cacheKey) === promise,
+        });
       });
+      if (!scheduled) {
+        scheduled = true;
+        queueMicrotask(flush);
+      }
 
       if (useCache) {
         cache.set(cacheKey, promise);
@@ -155,11 +178,10 @@ export function createByIdLoader<TId, TRow>(
     ...options,
     async batchLoadFn(ids) {
       const rows = await fetchByIds(ids);
-      const map = new Map<TId, TRow>();
-      for (const row of rows) {
-        map.set(extractId(row), row);
-      }
-      return map;
+      const key = options?.cacheKeyFn ?? ((id: TId) => id);
+      const map = new Map<TId | string, TRow>();
+      for (const row of rows) map.set(key(extractId(row)), row);
+      return ids.map((id) => map.get(key(id)));
     },
   });
 }
