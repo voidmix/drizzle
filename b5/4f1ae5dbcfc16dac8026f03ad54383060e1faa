@@ -1,0 +1,154 @@
+src/cache/store.ts
+  s_5cc28a934d9f4d::t_fcc8167f661dfa 72
+  s_5cc28a934d9f4d::t_144816424d4acd 51-59,61,107,171-172,175-177,180,182-186,190,194-196,198,203,206,209,214
+  s_5cc28a934d9f4d::t_2dbaf4cb05cd55 78,101
+  s_5cc28a934d9f4d::t_e80f960ef4a60f 44-50,63-66,68-71,73-77,79-82,84,100,102-106,108,110,113-127,130-134,136-137,139,141-143,146-154,164-167,179,188,215
+  s_5cc28a934d9f4d::t_5a8e08c0a8ff2a 60,67,109,178,187,193,197,201
+src/cache/loader.ts
+  s_5cc28a934d9f4d::t_e80f960ef4a60f 13-15,36,54-61,101-105,130-133,181-184
+  s_5cc28a934d9f4d::t_3ac7b6a8fb4c08 37,87,97,121-126,128
+  s_5cc28a934d9f4d::t_2dbaf4cb05cd55 64,98-100,107-109
+  s_5cc28a934d9f4d::t_a15f7d893b4f41 106,127
+package.json
+  s_5cc28a934d9f4d::t_3ac7b6a8fb4c08 100
+  s_5cc28a934d9f4d::t_58dfe0f63fb8a5 101
+src/core/pagination.ts
+  s_5cc28a934d9f4d::t_ba984ab2244580 68
+integration/regressions.test.mjs
+  s_5cc28a934d9f4d::t_2dbaf4cb05cd55 90,92,120,123,144,146,187-188,220,224-226,245,247,271
+  s_5cc28a934d9f4d::t_64dbb837f4198d 11
+  s_5cc28a934d9f4d::t_fcc8167f661dfa 80-89,91,132-143,145,223,236-244,246,248-249,301
+  s_5cc28a934d9f4d::t_3ac7b6a8fb4c08 1-10,12-19,21-79,93-119,121-122,124-131,147-162,169-186,189-219,221-222,227-235,250-257,259-265,267-270,272-277,291,293,297,299,302,312,330,333,335-336,342,353,356,360-361,369,373,382,396,405
+  s_5cc28a934d9f4d::t_4b8f151ee0ce47 163-168
+  s_5cc28a934d9f4d::t_a40a9f8c8a36eb 20,258,266,278-290,292,294-296,298,300,303-311,313-329,331-332,334,337-341,343-352,354-355,357-359,362-368,370-372,374-381,383-395,397-404
+src/cache/index.ts
+  s_5cc28a934d9f4d::t_3ac7b6a8fb4c08 3-10
+tests/errors.test.ts
+  s_5cc28a934d9f4d::t_05da96d17a1fc7 89-101
+  s_5cc28a934d9f4d::t_7c96f929d43fe2 102-112
+src/core/_internal.ts
+  s_5cc28a934d9f4d::t_ddb164ebc4f9c7 402-406,408-413
+  s_5cc28a934d9f4d::t_3e7478853f2c07 400-401,407,414
+  s_5cc28a934d9f4d::t_4b8f151ee0ce47 71-75,171,174,573
+  s_5cc28a934d9f4d::t_cb57ce26c5f10e 430,461-467,477,479,488,490
+  s_5cc28a934d9f4d::t_7e2d1c4bd8cef7 7,10,17,64,250-273,279,281,288-289,395,431-450,566,574,592
+  s_5cc28a934d9f4d::t_64dbb837f4198d 76,575
+src/pg/repository.ts
+  s_5cc28a934d9f4d::t_cb57ce26c5f10e 63
+  s_5cc28a934d9f4d::t_4b8f151ee0ce47 166
+  s_5cc28a934d9f4d::t_64dbb837f4198d 1,9,170
+  s_5cc28a934d9f4d::t_7e2d1c4bd8cef7 142,144
+  s_5cc28a934d9f4d::t_8e8989a1fe973b 141,143
+src/sqlite/client.ts
+  s_5cc28a934d9f4d::t_46e1b802ec567e 13,244-247,249-250,255-260,263
+  s_5cc28a934d9f4d::t_58dfe0f63fb8a5 155-157,159-161,163-168,178,185,198,253-254,301-302
+  s_5cc28a934d9f4d::t_4b8f151ee0ce47 169-171
+  s_5cc28a934d9f4d::t_5d66038e9cadd2 19
+src/pg/queries.ts
+  s_5cc28a934d9f4d::t_ba984ab2244580 33-34,159-162,164-171,173-175
+  s_5cc28a934d9f4d::t_7e2d1c4bd8cef7 26,69,203,258,287,290-295,297,300-312,330,344
+  s_5cc28a934d9f4d::t_81a23d246e2562 163,172
+integration/release.test.mjs
+  s_5cc28a934d9f4d::t_e1ece68a4d21f7 9-13,15-16,20-26,30-65,68-73,75-76,78-85,88-94
+  s_5cc28a934d9f4d::t_31be3c56c4ae9f 1-8,14,17-19,27-29,66-67,74,77,86-87,95
+scripts/release-info.mjs
+  s_5cc28a934d9f4d::t_ce9a7249e1989c 1-20
+  s_5cc28a934d9f4d::t_2cd6bb344de3a6 21-23
+src/sqlite/repository.ts
+  s_5cc28a934d9f4d::t_7e2d1c4bd8cef7 147-148
+  s_5cc28a934d9f4d::t_4b8f151ee0ce47 169-170
+  s_5cc28a934d9f4d::t_cb57ce26c5f10e 67
+  s_5cc28a934d9f4d::t_64dbb837f4198d 1,9
+  s_5cc28a934d9f4d::t_46e1b802ec567e 29,32,48,76-77
+src/sqlite/sync.ts
+  s_5cc28a934d9f4d::t_46e1b802ec567e 1-16
+src/sql/order.ts
+  s_5cc28a934d9f4d::t_58dfe0f63fb8a5 44-46,77-79
+  s_5cc28a934d9f4d::t_ebd921d031ea95 80
+tests/migrate.test.ts
+  s_5cc28a934d9f4d::t_46e1b802ec567e 119-124,127,144-149,156-157,164,168-171,174
+  s_5cc28a934d9f4d::t_520b1a620dbf88 125-126,172
+scripts/check-publish.mjs
+  s_5cc28a934d9f4d::t_ce9a7249e1989c 1-4,9-10,13
+  s_5cc28a934d9f4d::t_31be3c56c4ae9f 5-6,11-12,14-19
+  s_5cc28a934d9f4d::t_e1ece68a4d21f7 7
+  s_5cc28a934d9f4d::t_2d038af931e7a3 8
+src/sql/expressions.ts
+  s_5cc28a934d9f4d::t_ba984ab2244580 99-104,106-107
+  s_5cc28a934d9f4d::t_4f1c0cc0975d54 105
+.github/workflows/ci.yml
+  s_5cc28a934d9f4d::t_2dbaf4cb05cd55 31-35
+  s_5cc28a934d9f4d::t_d3b924c447262a 16-18,21-22,25
+README.md
+  s_5cc28a934d9f4d::t_2dbaf4cb05cd55 246,251-252,300-303,306,309-310,315,318
+  s_5cc28a934d9f4d::t_2d038af931e7a3 3,38,319-331
+  s_5cc28a934d9f4d::t_64dbb837f4198d 245,304
+  s_5cc28a934d9f4d::t_3e7478853f2c07 305,307-308
+  s_5cc28a934d9f4d::t_e6545356b23373 332
+scripts/release.mjs
+  s_5cc28a934d9f4d::t_ce9a7249e1989c 2-6,13-14,18,22,25,27,32,34,39,41-43,49,51,58,61,64-65
+  s_5cc28a934d9f4d::t_2d038af931e7a3 8-12,19-20,23-24,26,28-31,33,37-38,40,46-48,50,52,55-57,59-60,62-63,73-77
+  s_5cc28a934d9f4d::t_e1ece68a4d21f7 54,67-72
+src/sql/cursor.ts
+  s_5cc28a934d9f4d::t_ba984ab2244580 1-12,14,29-30,68-77,79-80,82-83,86
+  s_5cc28a934d9f4d::t_7fe5ce0fe9cf22 13
+src/cache/memory.ts
+  s_5cc28a934d9f4d::t_e80f960ef4a60f 1,80,131,138,150,163
+  s_5cc28a934d9f4d::t_cb57ce26c5f10e 100-101
+src/pg/client.ts
+  s_5cc28a934d9f4d::t_46e1b802ec567e 6,8,22,85,91-92,111,113,116-117,119,126,166-175
+  s_5cc28a934d9f4d::t_64dbb837f4198d 155
+  s_5cc28a934d9f4d::t_7e2d1c4bd8cef7 112
+src/sqlite/enhance.ts
+  s_5cc28a934d9f4d::t_46e1b802ec567e 17,24,33,51
+src/sqlite/functions.ts
+  s_5cc28a934d9f4d::t_ba984ab2244580 1,12-13,18-22,54,66
+  s_5cc28a934d9f4d::t_cb57ce26c5f10e 14-17
+src/testing/sqlite.ts
+  s_5cc28a934d9f4d::t_58dfe0f63fb8a5 29-35
+tests/exports.test.ts
+  s_5cc28a934d9f4d::t_05da96d17a1fc7 109-124
+tests/security.test.ts
+  s_5cc28a934d9f4d::t_05da96d17a1fc7 323
+  s_5cc28a934d9f4d::t_ba984ab2244580 18-21,23,163
+  s_5cc28a934d9f4d::t_01a35034600f3c 22,324-331
+src/sqlite/queries.ts
+  s_5cc28a934d9f4d::t_7e2d1c4bd8cef7 24,187,241,270,273-288,290-296,314,328
+  s_5cc28a934d9f4d::t_46e1b802ec567e 39-40,44,105,109-111
+src/testing/pg.ts
+  s_5cc28a934d9f4d::t_58dfe0f63fb8a5 40-45,47-53,55-69
+.github/workflows/publish.yml
+  s_5cc28a934d9f4d::t_e4560de389ce4e 5,11-15,18-20,23-31,33-35,39,41,45-49,52,54,57-60,62,65-80,82-94,97-98,100-103
+  s_5cc28a934d9f4d::t_d3b924c447262a 21-22,32,36-38,53
+tests/types.ts
+  s_5cc28a934d9f4d::t_081b3a6063a72f 1-10,13-22,24,26,28-29,31-36,38-41,43-44
+  s_5cc28a934d9f4d::t_dd16c8851d7f1c 11-12,23,25,27,30,37,42
+src/sql/columns.ts
+  s_5cc28a934d9f4d::t_cb57ce26c5f10e 1-6,8,66,75,80,87
+  s_5cc28a934d9f4d::t_cf15ab6fce6903 7
+tests/sqlite.test.ts
+  s_5cc28a934d9f4d::t_05da96d17a1fc7 459-469
+  s_5cc28a934d9f4d::t_90b360ee235ea7 470-476
+src/core/retry.ts
+  s_5cc28a934d9f4d::t_58dfe0f63fb8a5 19-21,30-32,35,44
+tests/cache.test.ts
+  s_5cc28a934d9f4d::t_7f103d8a1c7cc1 177-222
+tests/columns.test.ts
+  s_5cc28a934d9f4d::t_d474c186e6fbea 1-115
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "b54f1ae5dbcfc16dac8026f03ad54383060e1faa",
+  "prompts": {},
+  "sessions": {
+    "s_5cc28a934d9f4d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a268f5-2e69-71d1-903f-9f47195ac968",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
