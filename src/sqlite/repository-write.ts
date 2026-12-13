@@ -1,0 +1,138 @@
+import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
+import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+import { DbOptimisticLockError } from "../core/errors.js";
+import type { RepositoryUpdateOptions } from "../internal/contracts.js";
+import { commitContext } from "../internal/effects.js";
+import { requireFound } from "../internal/extensions.js";
+import {
+  sqliteBatchInsert,
+  sqliteUpdateMany,
+  sqliteUpsert,
+  type SqliteUpsertOptions,
+} from "./queries.js";
+import type { RepoContext, SqliteRepository } from "./repository-types.js";
+import { runSync } from "./sync.js";
+export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn & SQLiteColumn>(
+  ctx: RepoContext<TTable, C>,
+): Pick<
+  SqliteRepository<TTable, C["_"]["data"]>,
+  | "insertOrIgnore"
+  | "findOrCreate"
+  | "firstOrCreate"
+  | "updateOrCreate"
+  | "batchUpdate"
+  | "insert"
+  | "batchInsert"
+  | "upsert"
+  | "upsertOne"
+  | "updateById"
+  | "updateByIdOrThrow"
+  | "updateMany"
+> {
+  const { client, table, options, h } = ctx;
+  type TSelect = InferSelectModel<TTable>;
+  type TInsert = InferInsertModel<TTable>;
+  const observers = [...(options.hooks ? [options.hooks] : []), ...(options.observers ?? [])];
+  return {
+    insertOrIgnore(row) {
+      const rows = client.db
+        .insert(table)
+        .values(h.stampInsert(row) as never)
+        .onConflictDoNothing()
+        .returning()
+        .all() as unknown as TSelect[];
+      return rows[0] ?? null;
+    },
+    findOrCreate(match, values) {
+      const { row, target } = h.policy.lookup(match, values);
+      const stamped = h.stampInsert(row);
+      const where = h.conflictWhere(row as TInsert, target);
+      const existing = ctx.repo.findOne(where);
+      if (existing) return { row: existing, created: false };
+      const rows = client.db
+        .insert(table)
+        .values(stamped as never)
+        .onConflictDoNothing({ target: target as IndexColumn[] })
+        .returning()
+        .all() as unknown as TSelect[];
+      if (rows[0]) return { row: rows[0], created: true };
+      return { row: ctx.repo.findOneOrThrow(where), created: false };
+    },
+    firstOrCreate(match, values) {
+      return ctx.repo.findOrCreate(match, values).row;
+    },
+    updateOrCreate(match, values) {
+      const { row, target } = h.policy.lookup(match, values);
+      h.policy.validate(values, "update");
+      return ctx.repo.upsertOne(row as TInsert, {
+        target: target as IndexColumn[],
+        updateMode: "provided",
+        excludeFromUpdate: Object.keys(match),
+      });
+    },
+    batchUpdate(items) {
+      return client.transaction(() => {
+        const bound = ctx.repo;
+        const result: TSelect[] = [];
+        for (const { id, set, expectedVersion } of items)
+          result.push(bound.updateByIdOrThrow(id, set, { expectedVersion }));
+        return result;
+      });
+    },
+    insert(row) {
+      h.policy.validate(row, "insert");
+      for (const observer of observers)
+        if (observer.beforeInsert) row = runSync(observer.beforeInsert, row);
+      const rows = client.db
+        .insert(table)
+        .values(h.stampInsert(row as Record<string, unknown>) as never)
+        .returning()
+        .all() as unknown as TSelect[];
+      for (const observer of observers)
+        if (observer.afterInsert) runSync(observer.afterInsert, rows[0]!, commitContext(client.db));
+      return rows[0]!;
+    },
+    batchInsert: (rows, batchOpts) =>
+      sqliteBatchInsert(client, table, h.stampInsertRows(rows), batchOpts),
+    upsert(
+      rows: readonly TInsert[],
+      upsertOpts: Partial<SqliteUpsertOptions<TTable>> & { returning?: boolean | undefined } = {},
+    ): never {
+      return sqliteUpsert(
+        client,
+        table,
+        h.stampInsertRows(rows),
+        h.buildUpsertOpts(upsertOpts) as never,
+      ) as never;
+    },
+    upsertOne: (row, upsertOpts = {}) =>
+      ctx.repo.upsert([row], { ...upsertOpts, returning: true })[0] ??
+      ctx.repo.findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true }),
+    updateById(id, patch, readOpts) {
+      const predicate = h.policy.condition(eq(options.idColumn, id), readOpts?.expectedVersion);
+      const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
+      if (Object.keys(stamped).length === 0) return ctx.repo.findById(id, readOpts);
+      const condition = h.applySoftDeleteFilter(predicate, readOpts?.includeDeleted);
+      const rows = client.db
+        .update(table)
+        .set(stamped as never)
+        .where(condition)
+        .returning()
+        .all() as unknown as TSelect[];
+      if (!rows[0] && readOpts?.expectedVersion !== undefined) throw new DbOptimisticLockError();
+      if (rows[0])
+        for (const observer of observers)
+          if (observer.afterUpdate)
+            runSync(observer.afterUpdate, rows[0], commitContext(client.db));
+      return rows[0] ?? null;
+    },
+    updateByIdOrThrow: (id, patch, readOpts) =>
+      requireFound(
+        ctx.repo.updateById(id, patch, readOpts),
+        readOpts?.message ?? `Record not found for id "${String(id)}"`,
+      ),
+    updateMany(updateOpts: RepositoryUpdateOptions<TTable, SQLiteColumn>): never {
+      return sqliteUpdateMany(client, table, h.buildUpdateManyOpts(updateOpts) as never) as never;
+    },
+  };
+}

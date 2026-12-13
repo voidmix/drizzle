@@ -1,0 +1,148 @@
+import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
+import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
+import { DbOptimisticLockError } from "../core/errors.js";
+import type { RepositoryUpdateOptions } from "../internal/contracts.js";
+import { beginEffects, flushEffects, commitContext, activeEffects } from "../internal/effects.js";
+import { requireFound } from "../internal/extensions.js";
+import { pgBatchInsert, pgUpdateMany, pgUpsert, type PgUpsertOptions } from "./queries.js";
+import type { RepoContext, PgRepository } from "./repository-types.js";
+export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgColumn>(
+  ctx: RepoContext<TTable, C>,
+): Pick<
+  PgRepository<TTable, C["_"]["data"]>,
+  | "insertOrIgnore"
+  | "findOrCreate"
+  | "firstOrCreate"
+  | "updateOrCreate"
+  | "batchUpdate"
+  | "insert"
+  | "batchInsert"
+  | "upsert"
+  | "upsertOne"
+  | "updateById"
+  | "updateByIdOrThrow"
+  | "updateMany"
+> {
+  const { executor, table, options, h } = ctx;
+  type TSelect = InferSelectModel<TTable>;
+  type TInsert = InferInsertModel<TTable>;
+  const observers = [...(options.hooks ? [options.hooks] : []), ...(options.observers ?? [])];
+  return {
+    async insertOrIgnore(row) {
+      const rows = (await executor
+        .insert(table)
+        .values(h.stampInsert(row) as never)
+        .onConflictDoNothing()
+        .returning()) as unknown as TSelect[];
+      return rows[0] ?? null;
+    },
+    async findOrCreate(match, values) {
+      const { row, target } = h.policy.lookup(match, values);
+      const stamped = h.stampInsert(row);
+      const where = h.conflictWhere(row as TInsert, target);
+      const existing = await ctx.repo.findOne(where);
+      if (existing) return { row: existing, created: false };
+      const rows = (await executor
+        .insert(table)
+        .values(stamped as never)
+        .onConflictDoNothing({ target: target as IndexColumn[] })
+        .returning()) as unknown as TSelect[];
+      if (rows[0]) return { row: rows[0], created: true };
+      return { row: await ctx.repo.findOneOrThrow(where), created: false };
+    },
+    async firstOrCreate(match, values) {
+      return (await ctx.repo.findOrCreate(match, values)).row;
+    },
+    async updateOrCreate(match, values) {
+      const { row, target } = h.policy.lookup(match, values);
+      h.policy.validate(values, "update");
+      return ctx.repo.upsertOne(row as TInsert, {
+        target: target as IndexColumn[],
+        updateMode: "provided",
+        excludeFromUpdate: Object.keys(match),
+      });
+    },
+    batchUpdate(items) {
+      const parent = activeEffects(executor);
+      return executor
+        .transaction(async (tx) => {
+          const effects = beginEffects(tx);
+          try {
+            const bound = ctx.repo.withTx(tx);
+            const result: TSelect[] = [];
+            for (const { id, set, expectedVersion } of items)
+              result.push(await bound.updateByIdOrThrow(id, set, { expectedVersion }));
+            return { result, pending: effects.pending };
+          } finally {
+            effects.close();
+          }
+        })
+        .then(async ({ result, pending }) => {
+          if (parent) for (const fn of pending) parent.afterCommit(fn);
+          else await flushEffects(pending);
+          return result;
+        });
+    },
+    async insert(row) {
+      h.policy.validate(row, "insert");
+      for (const observer of observers)
+        if (observer.beforeInsert) row = await observer.beforeInsert(row);
+      const rows = (await executor
+        .insert(table)
+        .values(h.stampInsert(row as Record<string, unknown>) as never)
+        .returning()) as unknown as TSelect[];
+      for (const observer of observers)
+        if (observer.afterInsert) await observer.afterInsert(rows[0]!, commitContext(executor));
+      return rows[0]!;
+    },
+    batchInsert: (rows, batchOpts) =>
+      pgBatchInsert(executor, table, h.stampInsertRows(rows), batchOpts),
+    upsert(
+      rows: readonly TInsert[],
+      upsertOpts: Partial<PgUpsertOptions<TTable>> & { returning?: boolean | undefined } = {},
+    ): Promise<never> {
+      return pgUpsert(
+        executor,
+        table,
+        h.stampInsertRows(rows),
+        h.buildUpsertOpts(upsertOpts) as never,
+      ) as Promise<never>;
+    },
+    async upsertOne(row, upsertOpts = {}) {
+      const rows = await ctx.repo.upsert([row], { ...upsertOpts, returning: true });
+      return (
+        rows[0] ??
+        ctx.repo.findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true })
+      );
+    },
+    async updateById(id, patch, readOpts) {
+      const predicate = h.policy.condition(eq(options.idColumn, id), readOpts?.expectedVersion);
+      const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
+      if (Object.keys(stamped).length === 0) return ctx.repo.findById(id, readOpts);
+      const condition = h.applySoftDeleteFilter(predicate, readOpts?.includeDeleted);
+      const rows = (await executor
+        .update(table)
+        .set(stamped as never)
+        .where(condition)
+        .returning()) as unknown as TSelect[];
+      if (!rows[0] && readOpts?.expectedVersion !== undefined) throw new DbOptimisticLockError();
+      if (rows[0])
+        for (const observer of observers)
+          if (observer.afterUpdate) await observer.afterUpdate(rows[0], commitContext(executor));
+      return rows[0] ?? null;
+    },
+    async updateByIdOrThrow(id, patch, readOpts) {
+      return requireFound(
+        await ctx.repo.updateById(id, patch, readOpts),
+        readOpts?.message ?? `Record not found for id "${String(id)}"`,
+      );
+    },
+    updateMany(updateOpts: RepositoryUpdateOptions<TTable, PgColumn>): Promise<never> {
+      return pgUpdateMany(
+        executor,
+        table,
+        h.buildUpdateManyOpts(updateOpts) as never,
+      ) as Promise<never>;
+    },
+  };
+}

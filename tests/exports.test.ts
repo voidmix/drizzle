@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import ts from "typescript";
 
 const distDir = path.resolve(import.meta.dirname, "../dist");
 
@@ -120,5 +121,16 @@ test("every published entry points to non-empty JS and types inside the declared
       assert.ok(resolved.startsWith(distDir + path.sep), file);
       assert.ok(fs.statSync(resolved).size > 0, file);
     }
+  }
+});
+
+test("declarations inline type utilities without leaking development dependencies", () => {
+  for (const file of fs.readdirSync(distDir, { recursive: true })) {
+    if (typeof file !== "string" || !file.endsWith(".d.ts")) continue;
+    const imports = ts.preProcessFile(
+      fs.readFileSync(path.join(distDir, file), "utf8"),
+    ).importedFiles;
+    for (const ref of imports)
+      assert.doesNotMatch(ref.fileName, /^(type-fest|tagged-tag)(\/|$)/, file);
   }
 });
