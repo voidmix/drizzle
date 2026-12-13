@@ -1,6 +1,17 @@
-import type { Column, InferInsertModel, InferSelectModel, SQL, Table } from "drizzle-orm";
+import type {
+  GetColumnData,
+  Column,
+  InferInsertModel,
+  InferSelectModel,
+  SQL,
+  Table,
+} from "drizzle-orm";
 import type { CursorPage, OffsetPage } from "../core/pagination.js";
 import type { KeysetColumnSpec } from "../sql/cursor.js";
+export type TableColumn<T extends Table> = T["_"]["columns"][keyof T["_"]["columns"]];
+export type TableKey<T extends Table> = keyof T["_"]["columns"] & string;
+export type CursorSpec<T extends Table> = KeysetColumnSpec<TableKey<T>>;
+
 type MaybePromise<T, TMode extends "async" | "sync"> = TMode extends "async" ? Promise<T> : T;
 
 export interface DialectReadOptions {
@@ -55,14 +66,14 @@ export interface DialectRepositoryOptions<
   TIdColumn extends Column,
   TColumn extends Column,
 > {
-  idColumn: TIdColumn;
+  idColumn: TIdColumn & TableColumn<NoInfer<TTable>>;
   idKey?: keyof TTable["_"]["columns"] | undefined;
   /** Optional `created_at` column stamped on insert when omitted and auto-excluded from upsert updates. */
-  createdAtColumn?: TColumn | undefined;
+  createdAtColumn?: (TColumn & TableColumn<NoInfer<TTable>>) | undefined;
   /** Optional `updated_at` column automatically stamped on insert, update & upsert when omitted. */
-  updatedAtColumn?: TColumn | undefined;
+  updatedAtColumn?: (TColumn & TableColumn<NoInfer<TTable>>) | undefined;
   /** Optional `deleted_at` column enabling opt-in soft deletes and automatic `IS NULL` filtering. */
-  deletedAtColumn?: TColumn | undefined;
+  deletedAtColumn?: (TColumn & TableColumn<NoInfer<TTable>>) | undefined;
   /** Clock provider for `createdAtColumn` / `updatedAtColumn` / `deletedAtColumn`. */
   now?: (() => Date | string | number) | undefined;
 }
@@ -74,6 +85,26 @@ export interface DialectRepositoryMethods<
   TIndexColumn,
   TMode extends "async" | "sync",
 > {
+  scope(where: SQL): this;
+  withDeleted(): this;
+  onlyDeleted(): this;
+  softDeleteWhere(where: SQL): MaybePromise<number, TMode>;
+  restoreWhere(where: SQL): MaybePromise<number, TMode>;
+  forceDeleteById(id: TId): MaybePromise<boolean, TMode>;
+  sole(where?: SQL): MaybePromise<InferSelectModel<TTable>, TMode>;
+  pluck<C extends TableColumn<TTable>>(
+    column: C,
+    where?: SQL,
+  ): MaybePromise<GetColumnData<C>[], TMode>;
+  value<C extends TableColumn<TTable>>(
+    column: C,
+    where?: SQL,
+  ): MaybePromise<GetColumnData<C> | null, TMode>;
+  findByIdsOrThrow(
+    ids: readonly TId[],
+    options?: DialectReadOptions,
+  ): MaybePromise<InferSelectModel<TTable>[], TMode>;
+  doesntExist(where: SQL): MaybePromise<boolean, TMode>;
   findById(
     id: TId,
     options?: DialectReadOptions,
@@ -105,7 +136,7 @@ export interface DialectRepositoryMethods<
     includeDeleted?: boolean | undefined;
   }): MaybePromise<OffsetPage<InferSelectModel<TTable>>, TMode>;
   cursorPaginate(options: {
-    orderBy: readonly KeysetColumnSpec[];
+    orderBy: readonly CursorSpec<TTable>[];
     cursor?: string | null | undefined;
     limit?: number | undefined;
     where?: SQL | undefined;
@@ -170,10 +201,10 @@ export interface DialectEnhancedMethods<
   findMany<TTable extends TTableBase>(
     options: DialectFindManyOptions<TTable, TColumn>,
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
-  findByIds<TTable extends TTableBase, TId>(
+  findByIds<TTable extends TTableBase, C extends TableColumn<TTable>>(
     table: TTable,
-    idColumn: Column,
-    ids: readonly TId[],
+    idColumn: C,
+    ids: readonly NoInfer<C["_"]["data"]>[],
     options?: { where?: SQL | undefined; chunkSize?: number | undefined },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   findManyAndCount<TTable extends TTableBase>(
@@ -205,10 +236,10 @@ export interface DialectEnhancedMethods<
     table: TTable,
     options: DialectUpdateManyBaseOptions<TTable, TColumn> & { returning?: false | undefined },
   ): MaybePromise<number, TMode>;
-  deleteByIds<TTable extends TTableBase, TId>(
+  deleteByIds<TTable extends TTableBase, C extends TableColumn<TTable>>(
     table: TTable,
-    idColumn: Column,
-    ids: readonly TId[],
+    idColumn: C,
+    ids: readonly NoInfer<C["_"]["data"]>[],
     options?: { where?: SQL | undefined; chunkSize?: number | undefined },
   ): MaybePromise<number, TMode>;
   deleteWhere<TTable extends TTableBase>(table: TTable, where: SQL): MaybePromise<number, TMode>;

@@ -6,7 +6,7 @@ import {
   encodeCursor,
   type CursorPage,
 } from "../core/pagination.js";
-import { conflictUpdateColumns } from "../sql/columns.js";
+import { conflictUpdateColumns, resolveTableColumnKey } from "../sql/columns.js";
 import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
 import { whereAll } from "../sql/expressions.js";
 import { computeSafeBatchSize } from "../sql/utils.js";
@@ -62,11 +62,18 @@ export function prepareIdChunks<TId>(
 }
 
 export function prepareCursorQuery(options: {
+  table: Table;
   orderBy: readonly KeysetColumnSpec[];
   cursor?: string | null | undefined;
   limit?: number | undefined;
   where?: SQL | undefined;
 }) {
+  const keys = new Set<string>();
+  for (const { key, column } of options.orderBy) {
+    if (keys.has(key) || resolveTableColumnKey(options.table, column) !== key)
+      throw new TypeError("Invalid or duplicate cursor key: " + key);
+    keys.add(key);
+  }
   const limit = clampLimit(options.limit, { defaultLimit: 25, maxLimit: 200 });
   const keyset = buildKeysetCursor(options.orderBy, decodeCursor(options.cursor));
   return { limit, where: whereAll(options.where, keyset.where), orderBy: keyset.orderBy };

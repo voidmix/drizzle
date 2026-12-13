@@ -1,6 +1,5 @@
 import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
-import type { Simplify } from "type-fest";
 import { buildOffsetPage } from "../core/pagination.js";
 import {
   type DialectReadOptions,
@@ -8,8 +7,14 @@ import {
   type DialectRepositoryMethods,
   type DialectRepositoryOptions,
 } from "../internal/contracts.js";
-import { applyRepoExtensions, requireFound } from "../internal/extensions.js";
-import { createRepoHelpers } from "../internal/lifecycle.js";
+import {
+  applyRepoExtensions,
+  requireFound,
+  soleRow,
+  type Extended,
+} from "../internal/extensions.js";
+import { createRepoHelpers, type RepoView } from "../internal/lifecycle.js";
+import { resolveTableColumnKey } from "../sql/columns.js";
 import { extractAffectedRowCount } from "../sql/utils.js";
 import {
   sqliteBatchInsert,
@@ -48,7 +53,7 @@ export interface SqliteRepository<
   /** Extends the repository with custom domain methods (supports chaining). */
   extend<TExtra extends Record<string, unknown>>(
     factory: (base: this) => TExtra,
-  ): Simplify<this & TExtra>;
+  ): Extended<this, TExtra>;
 }
 
 export function createSqliteRepository<
@@ -63,11 +68,11 @@ export function createSqliteRepository<
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
 
-  const h = createRepoHelpers(table, options, "createSqliteRepository");
-
   function buildRepo<TExtra extends Record<string, unknown>>(
     extensions: ReadonlyArray<(base: never) => Record<string, unknown>>,
+    view: RepoView = {},
   ): SqliteRepository<TTable, TId> & TExtra {
+    const h = createRepoHelpers(table, options, "createSqliteRepository", view);
     const base: SqliteRepository<TTable, TId> = {
       client,
       db: client.db,
@@ -76,10 +81,48 @@ export function createSqliteRepository<
         return client.transaction(() => runSync(fn, this));
       },
       extend<TNext extends Record<string, unknown>>(factory: (current: typeof this) => TNext) {
-        return buildRepo<TExtra & TNext>([
-          ...extensions,
-          factory as (base: never) => Record<string, unknown>,
-        ]) as unknown as typeof this & TNext;
+        return buildRepo<TExtra & TNext>(
+          [...extensions, factory as (base: never) => Record<string, unknown>],
+          view,
+        ) as unknown as Extended<typeof this, TNext>;
+      },
+      scope(where) {
+        return buildRepo<TExtra>(extensions, h.scoped(where)) as typeof this;
+      },
+      withDeleted() {
+        return buildRepo<TExtra>(extensions, { ...view, deleted: "all" }) as typeof this;
+      },
+      onlyDeleted() {
+        return buildRepo<TExtra>(extensions, { ...view, deleted: "only" }) as typeof this;
+      },
+      sole(where) {
+        return soleRow(base.findMany({ where, limit: 2 }));
+      },
+      findByIdsOrThrow(ids, opts) {
+        const rows = base.findByIds(ids, opts);
+        return requireFound(rows.length === new Set(ids).size ? rows : null, "Missing records");
+      },
+      doesntExist(where) {
+        return !base.exists(where);
+      },
+      pluck(column, where) {
+        resolveTableColumnKey(table, column);
+        const rows = client.db
+          .select({ value: column })
+          .from(table as SQLiteTable)
+          .where(h.applySoftDeleteFilter(where))
+          .all();
+        return rows.map((row) => row.value);
+      },
+      value(column, where) {
+        resolveTableColumnKey(table, column);
+        const rows = client.db
+          .select({ value: column })
+          .from(table as SQLiteTable)
+          .where(h.applySoftDeleteFilter(where))
+          .limit(1)
+          .all();
+        return rows[0]?.value ?? null;
       },
       findById(id, readOpts) {
         return base.findOne(eq(options.idColumn, id), readOpts);
@@ -170,14 +213,43 @@ export function createSqliteRepository<
       },
       deleteById(id) {
         return (
-          extractAffectedRowCount(client.db.delete(table).where(eq(options.idColumn, id)).run()) > 0
+          extractAffectedRowCount(
+            client.db
+              .delete(table)
+              .where(h.deleteFilter(eq(options.idColumn, id)))
+              .run(),
+          ) > 0
         );
       },
       deleteByIds(ids, delOpts) {
-        return sqliteDeleteByIds(client, table, options.idColumn, ids, delOpts);
+        return sqliteDeleteByIds(client, table, options.idColumn, ids, {
+          ...delOpts,
+          where: h.buildFindByIdsOpts({ includeDeleted: true }).where,
+        });
       },
       deleteWhere(where) {
-        return sqliteDeleteWhere(client.db, table, where);
+        return sqliteDeleteWhere(client.db, table, h.deleteFilter(where));
+      },
+      forceDeleteById: (id) => base.deleteById(id),
+      softDeleteWhere(condition) {
+        const { patch, where } = h.lifecycle(condition, "softDelete");
+        return extractAffectedRowCount(
+          client.db
+            .update(table)
+            .set(patch as never)
+            .where(where)
+            .run(),
+        );
+      },
+      restoreWhere(condition) {
+        const { patch, where } = h.lifecycle(condition, "restore");
+        return extractAffectedRowCount(
+          client.db
+            .update(table)
+            .set(patch as never)
+            .where(where)
+            .run(),
+        );
       },
       softDeleteById(id) {
         const { patch, where } = h.buildLifecycleUpdate(id, "softDelete");

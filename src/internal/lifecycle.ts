@@ -8,9 +8,9 @@ import {
   type Table,
 } from "drizzle-orm";
 import { resolveTableColumnKey } from "../sql/columns.js";
-import type { KeysetColumnSpec } from "../sql/cursor.js";
 import { whereAll } from "../sql/expressions.js";
 import type {
+  CursorSpec,
   DialectReadOptions,
   DialectRepositoryOptions,
   RepositoryUpdateOptions,
@@ -31,12 +31,35 @@ function stamp(column: Column | undefined, value: Date | string | number) {
   return value;
 }
 
+export interface RepoView {
+  filter?: SQL | undefined;
+  deleted?: "all" | "only";
+}
 export function createRepoHelpers<TTable extends Table>(
   table: TTable,
   options: DialectRepositoryOptions<TTable, Column, Column>,
   factoryName: string,
+  view: RepoView = {},
 ) {
-  const idKey = options.idKey ?? resolveTableColumnKey(table, options.idColumn);
+  const idKey = resolveTableColumnKey(table, options.idColumn);
+  if (options.idKey !== undefined && options.idKey !== idKey)
+    throw new TypeError("idKey must match idColumn");
+  if (view.deleted === "only" && !options.deletedAtColumn)
+    throw new TypeError("onlyDeleted requires deletedAtColumn");
+  const scoped = (where: SQL) => ({
+    ...view,
+    filter: whereAll(view.filter, requireWriteWhere(where)),
+  });
+  const deleteFilter = (where: SQL) =>
+    whereAll(
+      requireWriteWhere(where),
+      view.filter,
+      view.deleted === "only" ? isNotNull(options.deletedAtColumn!) : undefined,
+    )!;
+  const assertInsertable = () => {
+    if (view.filter || view.deleted === "only")
+      throw new TypeError("Cannot insert or upsert through a filtered repository");
+  };
   const createdAtKey = options.createdAtColumn
     ? resolveTableColumnKey(table, options.createdAtColumn)
     : undefined;
@@ -72,11 +95,15 @@ export function createRepoHelpers<TTable extends Table>(
     where: SQL | undefined,
     includeDeleted?: boolean,
   ): SQL | undefined => {
-    if (!options.deletedAtColumn || includeDeleted) return where;
+    where = whereAll(view.filter, where);
+    if (!options.deletedAtColumn) return where;
+    if (view.deleted === "only") return whereAll(where, isNotNull(options.deletedAtColumn));
+    if (view.deleted === "all" || includeDeleted) return where;
     return whereAll(where, isNull(options.deletedAtColumn));
   };
 
   const stampInsert = (row: Record<string, unknown>): Record<string, unknown> => {
+    assertInsertable();
     const create = createdAtKey && row[createdAtKey as string] === undefined;
     const update = updatedAtKey && row[updatedAtKey as string] === undefined;
     if (!create && !update) return row;
@@ -87,17 +114,19 @@ export function createRepoHelpers<TTable extends Table>(
     return next;
   };
 
-  const stampInsertRows = <TRow>(rows: readonly TRow[]): readonly TRow[] =>
-    createdAtKey || updatedAtKey
+  const stampInsertRows = <TRow>(rows: readonly TRow[]): readonly TRow[] => {
+    assertInsertable();
+    return createdAtKey || updatedAtKey
       ? rows.map((row) => stampInsert(row as Record<string, unknown>) as TRow)
       : rows;
+  };
 
   const stampUpdatedAt = (patch: Record<string, unknown>): Record<string, unknown> =>
     !updatedAtKey || patch[updatedAtKey as string] !== undefined
       ? patch
       : { ...patch, [updatedAtKey]: stamp(options.updatedAtColumn, getNow()) };
 
-  const buildLifecycleUpdate = (id: unknown, action: "softDelete" | "restore") => {
+  const lifecycle = (condition: SQL, action: "softDelete" | "restore") => {
     if (!options.deletedAtColumn || !deletedAtKey) {
       const method = action === "softDelete" ? "softDeleteById" : "restoreById";
       throw new Error(`${method} requires \`deletedAtColumn\` to be configured on ${factoryName}.`);
@@ -108,7 +137,7 @@ export function createRepoHelpers<TTable extends Table>(
     };
     if (updatedAtKey) patch[updatedAtKey as string] = stamp(options.updatedAtColumn, nowVal);
     const where = whereAll(
-      eq(options.idColumn, id),
+      deleteFilter(condition),
       action === "softDelete"
         ? isNull(options.deletedAtColumn)
         : isNotNull(options.deletedAtColumn),
@@ -159,7 +188,7 @@ export function createRepoHelpers<TTable extends Table>(
   };
 
   const buildCursorOpts = (cursorOpts: {
-    orderBy: readonly KeysetColumnSpec[];
+    orderBy: readonly CursorSpec<TTable>[];
     cursor?: string | null | undefined;
     limit?: number | undefined;
     where?: SQL | undefined;
@@ -203,7 +232,11 @@ export function createRepoHelpers<TTable extends Table>(
     stampInsert,
     stampInsertRows,
     stampUpdatedAt,
-    buildLifecycleUpdate,
+    lifecycle,
+    deleteFilter,
+    scoped,
+    buildLifecycleUpdate: (id: unknown, action: "softDelete" | "restore") =>
+      lifecycle(eq(options.idColumn, id), action),
     buildFindByIdsOpts,
     buildFindManyOpts,
     buildPaginateOpts,

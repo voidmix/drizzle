@@ -42,3 +42,22 @@ export function checkRepositoryTypes(pg: PgExecutor, client: SqliteClient) {
   const value: number = local.inTransaction((tx) => tx.count());
   return { count, rows, value, read: repo.read() };
 }
+
+export function scopeTypes(pg: PgExecutor) {
+  const people = pgTable("people", { id: integer().primaryKey(), name: text() });
+  const other = pgTable("other", { id: text().primaryKey() });
+  // @ts-expect-error Foreign table
+  createPgRepository(pg, people, { idColumn: other.id });
+  const repo = createPgRepository(pg, people, { idColumn: people.id }).extend((r) => ({
+    named: (name: string) => r.scope(eq(people.name, name)),
+    positive: () => r.scope(sql`true`),
+  }));
+  // @ts-expect-error Unknown cursor key
+  repo.cursorPaginate({ orderBy: [{ key: "naem", column: people.name, direction: "asc" }] });
+  const names: Promise<(string | null)[]> = repo
+    .named("alice")
+    .positive()
+    .withTx(pg)
+    .pluck(people.name);
+  return names;
+}

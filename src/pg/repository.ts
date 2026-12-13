@@ -1,6 +1,5 @@
 import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
-import type { Simplify } from "type-fest";
 import { buildOffsetPage } from "../core/pagination.js";
 import {
   type DialectReadOptions,
@@ -8,8 +7,14 @@ import {
   type DialectRepositoryMethods,
   type DialectRepositoryOptions,
 } from "../internal/contracts.js";
-import { applyRepoExtensions, requireFound } from "../internal/extensions.js";
-import { createRepoHelpers } from "../internal/lifecycle.js";
+import {
+  applyRepoExtensions,
+  requireFound,
+  soleRow,
+  type Extended,
+} from "../internal/extensions.js";
+import { createRepoHelpers, type RepoView } from "../internal/lifecycle.js";
+import { resolveTableColumnKey } from "../sql/columns.js";
 import { extractAffectedRowCount } from "../sql/utils.js";
 import {
   pgBatchInsert,
@@ -44,7 +49,7 @@ export interface PgRepository<
   /** Extends the repository with custom domain methods that preserve chaining & `withTx()`. */
   extend<TExtra extends Record<string, unknown>>(
     factory: (base: this) => TExtra,
-  ): Simplify<this & TExtra>;
+  ): Extended<this, TExtra>;
 }
 
 export function createPgRepository<
@@ -59,23 +64,60 @@ export function createPgRepository<
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
 
-  const h = createRepoHelpers(table, options, "createPgRepository");
-
   function buildRepo<TExtra extends Record<string, unknown>>(
     executor: PgExecutor,
     extensions: ReadonlyArray<(base: never) => Record<string, unknown>>,
+    view: RepoView = {},
   ): PgRepository<TTable, TId> & TExtra {
+    const h = createRepoHelpers(table, options, "createPgRepository", view);
     const base: PgRepository<TTable, TId> = {
       db: executor,
       table,
       withTx(tx: PgExecutor) {
-        return buildRepo<TExtra>(tx, extensions) as unknown as typeof this;
+        return buildRepo<TExtra>(tx, extensions, view) as unknown as typeof this;
       },
       extend<TNext extends Record<string, unknown>>(factory: (current: typeof this) => TNext) {
-        return buildRepo<TExtra & TNext>(executor, [
-          ...extensions,
-          factory as (base: never) => Record<string, unknown>,
-        ]) as unknown as typeof this & TNext;
+        return buildRepo<TExtra & TNext>(
+          executor,
+          [...extensions, factory as (base: never) => Record<string, unknown>],
+          view,
+        ) as unknown as Extended<typeof this, TNext>;
+      },
+      scope(where) {
+        return buildRepo<TExtra>(executor, extensions, h.scoped(where)) as typeof this;
+      },
+      withDeleted() {
+        return buildRepo<TExtra>(executor, extensions, { ...view, deleted: "all" }) as typeof this;
+      },
+      onlyDeleted() {
+        return buildRepo<TExtra>(executor, extensions, { ...view, deleted: "only" }) as typeof this;
+      },
+      async sole(where) {
+        return soleRow(await base.findMany({ where, limit: 2 }));
+      },
+      async findByIdsOrThrow(ids, opts) {
+        const rows = await base.findByIds(ids, opts);
+        return requireFound(rows.length === new Set(ids).size ? rows : null, "Missing records");
+      },
+      async doesntExist(where) {
+        return !(await base.exists(where));
+      },
+      async pluck(column, where) {
+        resolveTableColumnKey(table, column);
+        const rows = await executor
+          .select({ value: column })
+          .from(table as PgTable)
+          .where(h.applySoftDeleteFilter(where));
+        return rows.map((row) => row.value);
+      },
+      async value(column, where) {
+        resolveTableColumnKey(table, column);
+        const rows = await executor
+          .select({ value: column })
+          .from(table as PgTable)
+          .where(h.applySoftDeleteFilter(where))
+          .limit(1);
+        return rows[0]?.value ?? null;
       },
       findById(id, readOpts) {
         return base.findOne(eq(options.idColumn, id), readOpts);
@@ -171,14 +213,38 @@ export function createPgRepository<
       },
       async deleteById(id) {
         return (
-          extractAffectedRowCount(await executor.delete(table).where(eq(options.idColumn, id))) > 0
+          extractAffectedRowCount(
+            await executor.delete(table).where(h.deleteFilter(eq(options.idColumn, id))),
+          ) > 0
         );
       },
       deleteByIds(ids, delOpts) {
-        return pgDeleteByIds(executor, table, options.idColumn, ids, delOpts);
+        return pgDeleteByIds(executor, table, options.idColumn, ids, {
+          ...delOpts,
+          where: h.buildFindByIdsOpts({ includeDeleted: true }).where,
+        });
       },
-      deleteWhere(where) {
-        return pgDeleteWhere(executor, table, where);
+      async deleteWhere(where) {
+        return pgDeleteWhere(executor, table, h.deleteFilter(where));
+      },
+      forceDeleteById: (id) => base.deleteById(id),
+      async softDeleteWhere(condition) {
+        const { patch, where } = h.lifecycle(condition, "softDelete");
+        return extractAffectedRowCount(
+          await executor
+            .update(table)
+            .set(patch as never)
+            .where(where),
+        );
+      },
+      async restoreWhere(condition) {
+        const { patch, where } = h.lifecycle(condition, "restore");
+        return extractAffectedRowCount(
+          await executor
+            .update(table)
+            .set(patch as never)
+            .where(where),
+        );
       },
       async softDeleteById(id) {
         const { patch, where } = h.buildLifecycleUpdate(id, "softDelete");

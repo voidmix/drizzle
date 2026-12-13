@@ -55,7 +55,7 @@ export function resolveTableColumnKey<TTable extends Table>(
 ): keyof TableColumnsMap<TTable> {
   const columns = getTableColumns(table) as Record<string, Column>;
   for (const [key, col] of Object.entries(columns)) {
-    if (col === column || col.name === column.name) {
+    if (col === column) {
       return key as keyof TableColumnsMap<TTable>;
     }
   }
