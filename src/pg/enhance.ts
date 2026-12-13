@@ -1,5 +1,5 @@
 import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
-import type { DialectEnhancedMethods } from "../internal/contracts.js";
+import type { WritePolicy, DialectEnhancedMethods } from "../internal/contracts.js";
 import {
   pgBatchInsert,
   pgCountRows,
@@ -30,10 +30,14 @@ export interface EnhancedPgDb<TDb extends PgExecutor = PgExecutor> extends Diale
   /** Rebinds the helper facade to an active Drizzle transaction handle. */
   withTx<TTx extends PgExecutor>(tx: TTx): EnhancedPgDb<TTx>;
   /** Creates a typed repository bound to this database handle. */
-  repo<TTable extends PgTable, TIdColumn extends IndexColumn & PgColumn>(
+  repo<
+    TTable extends PgTable,
+    TIdColumn extends IndexColumn & PgColumn,
+    const W extends WritePolicy<TTable> = {},
+  >(
     table: TTable,
-    options: PgRepositoryOptions<TTable, TIdColumn>,
-  ): PgRepository<TTable, TIdColumn["_"]["data"]>;
+    options: PgRepositoryOptions<TTable, TIdColumn> & { writable?: W | undefined },
+  ): PgRepository<TTable, TIdColumn["_"]["data"], W>;
   withAdvisoryLock<T>(lockKey: string, fn: (tx: PgTransactionHandle) => Promise<T>): Promise<T>;
   tryWithAdvisoryLock<T>(
     lockKey: string,

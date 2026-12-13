@@ -87,4 +87,65 @@ for (const isPg of [false, true]) {
       /does not belong/,
     );
   });
+
+  contract("conflict policies, version checks and transactional patches", async (repo, make) => {
+    const r = make({
+      versionColumn: users.version,
+      writable: { insert: ["id", "org", "email", "note"], update: ["note"] },
+    });
+    const counted = await r.batchInsert([seed[0], { id: 4, org: 1, email: "d" }], {
+      countAffected: true,
+      onConflictDoNothing: true,
+      chunkSize: 1,
+    });
+    assert.equal(counted.affectedRows, 1);
+    assert.equal(await r.insertOrIgnore(seed[0]), null);
+    await assert.rejects(async () => r.updateById(1, { org: 5 }), /writable/);
+    await assert.rejects(async () => r.batchInsert([{ ...seed[0], deleted: "x" }]), /writable/);
+    await assert.rejects(
+      async () => r.updateMany({ where: eq(users.id, 1), set: { org: 5 } }),
+      /writable/,
+    );
+    assert.equal((await r.updateById(1, { note: "keep" }, { expectedVersion: 1 })).version, 2);
+    await assert.rejects(async () => r.updateById(1, { note: "stale" }, { expectedVersion: 1 }), {
+      code: "OPTIMISTIC_LOCK",
+    });
+    await assert.rejects(async () =>
+      r.batchUpdate([
+        { id: 1, set: { note: "rollback" } },
+        { id: 99, set: { note: "missing" } },
+      ]),
+    );
+    assert.equal((await r.findById(1)).note, "keep");
+    assert.equal(
+      await r.upsert([{ ...seed[0], note: "keep" }], { skipUnchanged: true, returning: false }),
+      0,
+    );
+    await r.upsert(
+      [
+        { ...seed[0], org: 9 },
+        { ...seed[1], note: null },
+      ],
+      { updateMode: "provided" },
+    );
+    assert.equal((await r.findById(1)).note, "keep");
+    assert.equal((await r.findById(1)).org, 1);
+    assert.equal((await r.findById(2)).note, null);
+    const created = await repo.findOrCreate({ email: "e" }, { id: 5, org: 5, note: "keep" });
+    assert.equal(created.created, true);
+    assert.equal((await repo.findOrCreate({ email: "e" }, { id: 6, org: 3 })).created, false);
+    assert.equal((await repo.firstOrCreate({ email: "e" }, { id: 6, org: 3 })).org, 5);
+    const row = await repo.updateOrCreate({ email: "e" }, { id: 6, org: 3 });
+    assert.equal(row.org, 3);
+    assert.equal(row.note, "keep");
+    assert.equal(row.id, 5);
+    await assert.rejects(
+      async () => repo.firstOrCreate({}, { id: 8, org: 8, email: "x" }),
+      /unique/,
+    );
+    assert.equal(
+      (await r.upsertOne({ ...seed[0], note: "changed" }, { updateColumns: ["note"] })).version,
+      3,
+    );
+  });
 }

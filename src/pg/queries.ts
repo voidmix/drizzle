@@ -192,13 +192,16 @@ export async function pgBatchInsert<TTable extends PgTable>(
   table: TTable,
   rows: readonly InferInsertModel<TTable>[],
   options: PgBatchInsertOptions = {},
-): Promise<{ insertedChunks: number; totalRows: number }> {
-  if (rows.length === 0) return { insertedChunks: 0, totalRows: 0 };
+): Promise<{ insertedChunks: number; totalRows: number; affectedRows?: number }> {
+  let affectedRows = 0;
+  if (rows.length === 0)
+    return { insertedChunks: 0, totalRows: 0, ...(options.countAffected ? { affectedRows } : {}) };
   const chunks = prepareBatchChunks(table, rows, options.chunkSize, PG_SAFE_BIND_PARAMS);
 
   const insertChunk = async (exec: PgExecutor, chunk: readonly InferInsertModel<TTable>[]) => {
     const insert = exec.insert(table).values(chunk as never);
-    await (options.onConflictDoNothing ? insert.onConflictDoNothing() : insert);
+    const result = await (options.onConflictDoNothing ? insert.onConflictDoNothing() : insert);
+    if (options.countAffected) affectedRows += extractAffectedRowCount(result);
   };
 
   if (chunks.length === 1) {
@@ -209,7 +212,11 @@ export async function pgBatchInsert<TTable extends PgTable>(
     });
   }
 
-  return { insertedChunks: chunks.length, totalRows: rows.length };
+  return {
+    insertedChunks: chunks.length,
+    totalRows: rows.length,
+    ...(options.countAffected ? { affectedRows } : {}),
+  };
 }
 
 /**
@@ -237,36 +244,42 @@ export async function pgUpsert<TTable extends PgTable>(
   const shouldReturn = options.returning !== false;
   if (rows.length === 0) return shouldReturn ? [] : 0;
 
-  const { chunks, setColumns, hasUpdateColumns } = prepareUpsertPlan(
-    table,
-    rows,
-    options,
-    PG_SAFE_BIND_PARAMS,
-  );
+  const plans = prepareUpsertPlan(table, rows, options, PG_SAFE_BIND_PARAMS);
 
   const execChunk = async (
+    { setColumns, hasUpdateColumns, setWhere }: (typeof plans)[number],
     exec: PgExecutor,
     chunk: readonly InferInsertModel<TTable>[],
   ): Promise<InferSelectModel<TTable>[] | number> => {
     const baseInsert = exec.insert(table).values(chunk as never);
     const conflictQuery = hasUpdateColumns
-      ? baseInsert.onConflictDoUpdate({ target: options.target, set: setColumns as never })
-      : baseInsert.onConflictDoNothing({ target: options.target });
+      ? baseInsert.onConflictDoUpdate({
+          target: options.target,
+          set: setColumns as never,
+          ...(setWhere ? { setWhere } : {}),
+          ...(options.targetWhere ? { targetWhere: options.targetWhere } : {}),
+        })
+      : baseInsert.onConflictDoNothing({
+          target: options.target,
+          ...(options.targetWhere ? { where: options.targetWhere } : {}),
+        });
     return shouldReturn
       ? ((await conflictQuery.returning()) as unknown as InferSelectModel<TTable>[])
       : extractAffectedRowCount(await conflictQuery);
   };
 
-  if (chunks.length === 1) return execChunk(db, chunks.items);
+  if (plans.length === 1 && plans[0]!.chunks.length === 1)
+    return execChunk(plans[0]!, db, plans[0]!.chunks.items);
 
   const returned: InferSelectModel<TTable>[] = [];
   let affected = 0;
   await db.transaction(async (tx) => {
-    for (const chunk of chunks) {
-      const res = await execChunk(tx, chunk);
-      if (shouldReturn) returned.push(...(res as InferSelectModel<TTable>[]));
-      else affected += res as number;
-    }
+    for (const plan of plans)
+      for (const chunk of plan.chunks) {
+        const res = await execChunk(plan, tx, chunk);
+        if (shouldReturn) returned.push(...(res as InferSelectModel<TTable>[]));
+        else affected += res as number;
+      }
   });
   return shouldReturn ? returned : affected;
 }

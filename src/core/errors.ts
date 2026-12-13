@@ -252,3 +252,12 @@ export function isDbErrorCode(error: unknown, code: DbErrorCode): boolean {
 export function isRetryableDbError(error: unknown): boolean {
   return normalizeDbError(error).retryable;
 }
+
+/** A versioned write matched no visible row, including a missing or stale record. */
+export class DbOptimisticLockError extends Error {
+  readonly code = "OPTIMISTIC_LOCK";
+  constructor() {
+    super("No visible record matched the expected version");
+    this.name = "DbOptimisticLockError";
+  }
+}

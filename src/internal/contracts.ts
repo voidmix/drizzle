@@ -6,6 +6,7 @@ import type {
   SQL,
   Table,
 } from "drizzle-orm";
+import type { Simplify } from "type-fest";
 import type { CursorPage, OffsetPage } from "../core/pagination.js";
 import type { KeysetColumnSpec } from "../sql/cursor.js";
 export type TableColumn<T extends Table> = T["_"]["columns"][keyof T["_"]["columns"]];
@@ -21,6 +22,7 @@ export interface DialectReadOptions {
 
 export interface DialectBatchInsertOptions {
   chunkSize?: number | undefined;
+  countAffected?: boolean | undefined;
   onConflictDoNothing?: boolean | undefined;
 }
 
@@ -42,6 +44,11 @@ export interface DialectFindManyOptions<TTable extends Table, TColumn extends Co
 
 export interface DialectUpsertOptions<TTable extends Table, TIndexColumn> {
   target: TIndexColumn | TIndexColumn[];
+  updateColumns?: readonly (keyof TTable["_"]["columns"])[] | undefined;
+  updateMode?: "all" | "provided" | undefined;
+  setWhere?: SQL | undefined;
+  targetWhere?: SQL | undefined;
+  skipUnchanged?: boolean | undefined;
   excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined;
   chunkSize?: number | undefined;
 }
@@ -61,11 +68,21 @@ export type RepositoryUpdateOptions<TTable extends Table, TColumn extends Column
 > &
   DialectReadOptions & { returning?: boolean | undefined };
 
+export interface WritePolicy<T extends Table> {
+  insert?: readonly (keyof InferInsertModel<T>)[];
+  update?: readonly (keyof InferInsertModel<T>)[];
+}
+type Allowed<Row, Keys> = Keys extends readonly PropertyKey[]
+  ? Simplify<Pick<Row, Extract<keyof Row, Keys[number]>>>
+  : Row;
+type VersionOptions = DialectReadOptions & { expectedVersion?: number | undefined };
 export interface DialectRepositoryOptions<
   TTable extends Table,
   TIdColumn extends Column,
   TColumn extends Column,
 > {
+  writable?: WritePolicy<TTable> | undefined;
+  versionColumn?: (TableColumn<NoInfer<TTable>> & Column & { _: { data: number } }) | undefined;
   idColumn: TIdColumn & TableColumn<NoInfer<TTable>>;
   idKey?: keyof TTable["_"]["columns"] | undefined;
   /** Optional `created_at` column stamped on insert when omitted and auto-excluded from upsert updates. */
@@ -84,6 +101,9 @@ export interface DialectRepositoryMethods<
   TColumn extends Column,
   TIndexColumn,
   TMode extends "async" | "sync",
+  W extends WritePolicy<TTable> = {},
+  Create = Allowed<InferInsertModel<TTable>, W["insert"]>,
+  Patch = Partial<Allowed<InferInsertModel<TTable>, W["update"]>>,
 > {
   scope(where: SQL): this;
   withDeleted(): this;
@@ -145,40 +165,60 @@ export interface DialectRepositoryMethods<
   count(where?: SQL, options?: DialectReadOptions): MaybePromise<number, TMode>;
   exists(where: SQL, options?: DialectReadOptions): MaybePromise<boolean, TMode>;
   existsById(id: TId, options?: DialectReadOptions): MaybePromise<boolean, TMode>;
-  insert(row: InferInsertModel<TTable>): MaybePromise<InferSelectModel<TTable>, TMode>;
+  insertOrIgnore(row: Create): MaybePromise<InferSelectModel<TTable> | null, TMode>;
+  findOrCreate<M extends Partial<Create>>(
+    match: M,
+    values: Omit<Create, keyof M>,
+  ): MaybePromise<{ row: InferSelectModel<TTable>; created: boolean }, TMode>;
+  firstOrCreate<M extends Partial<Create>>(
+    match: M,
+    values: Omit<Create, keyof M>,
+  ): MaybePromise<InferSelectModel<TTable>, TMode>;
+  updateOrCreate<M extends Partial<Create>>(
+    match: M,
+    values: Omit<Create, keyof M>,
+  ): MaybePromise<InferSelectModel<TTable>, TMode>;
+  batchUpdate(
+    items: readonly { id: TId; set: Patch; expectedVersion?: number }[],
+  ): MaybePromise<InferSelectModel<TTable>[], TMode>;
+  insert(row: Create): MaybePromise<InferSelectModel<TTable>, TMode>;
   batchInsert(
-    rows: readonly InferInsertModel<TTable>[],
+    rows: readonly Create[],
     options?: DialectBatchInsertOptions,
-  ): MaybePromise<{ insertedChunks: number; totalRows: number }, TMode>;
+  ): MaybePromise<{ insertedChunks: number; totalRows: number; affectedRows?: number }, TMode>;
   upsert(
-    rows: readonly InferInsertModel<TTable>[],
+    rows: readonly Create[],
     options: Partial<DialectUpsertOptions<TTable, TIndexColumn>> & { returning: false },
   ): MaybePromise<number, TMode>;
   upsert(
-    rows: readonly InferInsertModel<TTable>[],
+    rows: readonly Create[],
     options?: Partial<DialectUpsertOptions<TTable, TIndexColumn>> & {
       returning?: true | undefined;
     },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   upsertOne(
-    row: InferInsertModel<TTable>,
+    row: Create,
     options?: Partial<Omit<DialectUpsertOptions<TTable, TIndexColumn>, "chunkSize">>,
   ): MaybePromise<InferSelectModel<TTable>, TMode>;
   updateById(
     id: TId,
-    patch: Partial<InferInsertModel<TTable>>,
-    options?: DialectReadOptions,
+    patch: Patch,
+    options?: VersionOptions,
   ): MaybePromise<InferSelectModel<TTable> | null, TMode>;
   updateByIdOrThrow(
     id: TId,
-    patch: Partial<InferInsertModel<TTable>>,
-    options?: DialectReadOptions & { message?: string | undefined },
+    patch: Patch,
+    options?: VersionOptions & { message?: string | undefined },
   ): MaybePromise<InferSelectModel<TTable>, TMode>;
   updateMany(
-    options: RepositoryUpdateOptions<TTable, TColumn> & { returning: true },
+    options: RepositoryUpdateOptions<TTable, TColumn> & {
+      set: Allowed<RepositoryUpdateOptions<TTable, TColumn>["set"], W["update"]>;
+    } & { returning: true },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   updateMany(
-    options: RepositoryUpdateOptions<TTable, TColumn> & { returning?: false | undefined },
+    options: RepositoryUpdateOptions<TTable, TColumn> & {
+      set: Allowed<RepositoryUpdateOptions<TTable, TColumn>["set"], W["update"]>;
+    } & { returning?: false | undefined },
   ): MaybePromise<number, TMode>;
   deleteById(id: TId): MaybePromise<boolean, TMode>;
   deleteByIds(
@@ -217,7 +257,7 @@ export interface DialectEnhancedMethods<
     table: TTable,
     rows: readonly InferInsertModel<TTable>[],
     options?: DialectBatchInsertOptions,
-  ): MaybePromise<{ insertedChunks: number; totalRows: number }, TMode>;
+  ): MaybePromise<{ insertedChunks: number; totalRows: number; affectedRows?: number }, TMode>;
   upsert<TTable extends TTableBase>(
     table: TTable,
     rows: readonly InferInsertModel<TTable>[],

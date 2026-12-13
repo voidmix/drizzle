@@ -1,7 +1,9 @@
 import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
+import { DbOptimisticLockError } from "../core/errors.js";
 import { buildOffsetPage } from "../core/pagination.js";
 import {
+  type WritePolicy,
   type DialectReadOptions,
   type RepositoryUpdateOptions,
   type DialectRepositoryMethods,
@@ -41,7 +43,8 @@ export type PgRepositoryOptions<
 export interface PgRepository<
   TTable extends PgTable,
   TId = string,
-> extends DialectRepositoryMethods<TTable, TId, PgColumn, IndexColumn, "async"> {
+  W extends WritePolicy<TTable> = {},
+> extends DialectRepositoryMethods<TTable, TId, PgColumn, IndexColumn, "async", W> {
   readonly db: PgExecutor;
   readonly table: TTable;
   /** Returns a repository handle bound to the given Drizzle transaction. */
@@ -52,6 +55,15 @@ export interface PgRepository<
   ): Extended<this, TExtra>;
 }
 
+export function createPgRepository<
+  TTable extends PgTable,
+  TIdColumn extends IndexColumn & PgColumn,
+  const W extends WritePolicy<TTable> = {},
+>(
+  db: PgExecutor,
+  table: TTable,
+  options: PgRepositoryOptions<TTable, TIdColumn> & { writable?: W | undefined },
+): PgRepository<TTable, TIdColumn["_"]["data"], W>;
 export function createPgRepository<
   TTable extends PgTable,
   TIdColumn extends IndexColumn & PgColumn,
@@ -157,6 +169,49 @@ export function createPgRepository<
       exists: (where, readOpts) =>
         pgExistsRow(executor, table, h.applySoftDeleteFilter(where, readOpts?.includeDeleted)!),
       existsById: (id, readOpts) => base.exists(eq(options.idColumn, id), readOpts),
+      async insertOrIgnore(row) {
+        const rows = (await executor
+          .insert(table)
+          .values(h.stampInsert(row) as never)
+          .onConflictDoNothing()
+          .returning()) as unknown as TSelect[];
+        return rows[0] ?? null;
+      },
+      async findOrCreate(match, values) {
+        const { row, target } = h.policy.lookup(match, values);
+        const stamped = h.stampInsert(row);
+        const where = h.conflictWhere(row as TInsert, target);
+        const existing = await base.findOne(where);
+        if (existing) return { row: existing, created: false };
+        const rows = (await executor
+          .insert(table)
+          .values(stamped as never)
+          .onConflictDoNothing({ target: target as IndexColumn[] })
+          .returning()) as unknown as TSelect[];
+        if (rows[0]) return { row: rows[0], created: true };
+        return { row: await base.findOneOrThrow(where), created: false };
+      },
+      async firstOrCreate(match, values) {
+        return (await base.findOrCreate(match, values)).row;
+      },
+      async updateOrCreate(match, values) {
+        const { row, target } = h.policy.lookup(match, values);
+        h.policy.validate(values, "update");
+        return base.upsertOne(row as TInsert, {
+          target: target as IndexColumn[],
+          updateMode: "provided",
+          excludeFromUpdate: Object.keys(match),
+        });
+      },
+      batchUpdate(items) {
+        return executor.transaction(async (tx) => {
+          const bound = base.withTx(tx);
+          const result: TSelect[] = [];
+          for (const { id, set, expectedVersion } of items)
+            result.push(await bound.updateByIdOrThrow(id, set, { expectedVersion }));
+          return result;
+        });
+      },
       async insert(row) {
         const rows = (await executor
           .insert(table)
@@ -185,17 +240,16 @@ export function createPgRepository<
         );
       },
       async updateById(id, patch, readOpts) {
+        const predicate = h.policy.condition(eq(options.idColumn, id), readOpts?.expectedVersion);
         const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
         if (Object.keys(stamped).length === 0) return base.findById(id, readOpts);
-        const condition = h.applySoftDeleteFilter(
-          eq(options.idColumn, id),
-          readOpts?.includeDeleted,
-        );
+        const condition = h.applySoftDeleteFilter(predicate, readOpts?.includeDeleted);
         const rows = (await executor
           .update(table)
           .set(stamped as never)
           .where(condition)
           .returning()) as unknown as TSelect[];
+        if (!rows[0] && readOpts?.expectedVersion !== undefined) throw new DbOptimisticLockError();
         return rows[0] ?? null;
       },
       async updateByIdOrThrow(id, patch, readOpts) {

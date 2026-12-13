@@ -1,5 +1,5 @@
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
-import type { DialectEnhancedMethods } from "../internal/contracts.js";
+import type { WritePolicy, DialectEnhancedMethods } from "../internal/contracts.js";
 import {
   sqliteBatchInsert,
   sqliteCountRows,
@@ -32,10 +32,14 @@ export interface EnhancedSqliteDb<
   /** Runs `fn` inside a synchronous SQLite transaction (supports nested savepoints). */
   inTransaction<T>(fn: (db: EnhancedSqliteDb<TClient>) => SyncResult<T>): T;
   /** Creates a typed repository bound to this SQLite client. */
-  repo<TTable extends SQLiteTable, TIdColumn extends IndexColumn & SQLiteColumn>(
+  repo<
+    TTable extends SQLiteTable,
+    TIdColumn extends IndexColumn & SQLiteColumn,
+    const W extends WritePolicy<TTable> = {},
+  >(
     table: TTable,
-    options: SqliteRepositoryOptions<TTable, TIdColumn>,
-  ): SqliteRepository<TTable, TIdColumn["_"]["data"]>;
+    options: SqliteRepositoryOptions<TTable, TIdColumn> & { writable?: W | undefined },
+  ): SqliteRepository<TTable, TIdColumn["_"]["data"], W>;
 }
 
 /**

@@ -16,6 +16,7 @@ import type {
   RepositoryUpdateOptions,
 } from "./contracts.js";
 import { normalizePaginate, requireWriteWhere } from "./plans.js";
+import { writePolicy } from "./writes.js";
 // Convert the same clock reading independently for each lifecycle column.
 function stamp(column: Column | undefined, value: Date | string | number) {
   if (column?.columnType === "SQLiteTimestamp" && typeof value === "string") {
@@ -41,6 +42,7 @@ export function createRepoHelpers<TTable extends Table>(
   factoryName: string,
   view: RepoView = {},
 ) {
+  const policy = writePolicy(table, options);
   const idKey = resolveTableColumnKey(table, options.idColumn);
   if (options.idKey !== undefined && options.idKey !== idKey)
     throw new TypeError("idKey must match idColumn");
@@ -104,6 +106,7 @@ export function createRepoHelpers<TTable extends Table>(
 
   const stampInsert = (row: Record<string, unknown>): Record<string, unknown> => {
     assertInsertable();
+    policy.validate(row, "insert");
     const create = createdAtKey && row[createdAtKey as string] === undefined;
     const update = updatedAtKey && row[updatedAtKey as string] === undefined;
     if (!create && !update) return row;
@@ -116,16 +119,18 @@ export function createRepoHelpers<TTable extends Table>(
 
   const stampInsertRows = <TRow>(rows: readonly TRow[]): readonly TRow[] => {
     assertInsertable();
-    return createdAtKey || updatedAtKey
+    return options.writable || createdAtKey || updatedAtKey
       ? rows.map((row) => stampInsert(row as Record<string, unknown>) as TRow)
       : rows;
   };
 
-  const stampUpdatedAt = (patch: Record<string, unknown>): Record<string, unknown> =>
-    !updatedAtKey || patch[updatedAtKey as string] !== undefined
+  const stampUpdatedAt = (patch: Record<string, unknown>): Record<string, unknown> => {
+    policy.validate(patch, "update");
+    if (options.versionColumn) patch = { ...patch, ...policy.bump };
+    return !updatedAtKey || patch[updatedAtKey as string] !== undefined
       ? patch
       : { ...patch, [updatedAtKey]: stamp(options.updatedAtColumn, getNow()) };
-
+  };
   const lifecycle = (condition: SQL, action: "softDelete" | "restore") => {
     if (!options.deletedAtColumn || !deletedAtKey) {
       const method = action === "softDelete" ? "softDeleteById" : "restoreById";
@@ -133,6 +138,7 @@ export function createRepoHelpers<TTable extends Table>(
     }
     const nowVal = getNow();
     const patch: Record<string, unknown> = {
+      ...policy.bump,
       [deletedAtKey]: action === "softDelete" ? stamp(options.deletedAtColumn, nowVal) : null,
     };
     if (updatedAtKey) patch[updatedAtKey as string] = stamp(options.updatedAtColumn, nowVal);
@@ -206,12 +212,19 @@ export function createRepoHelpers<TTable extends Table>(
 
   const buildUpsertOpts = (upsertOpts: {
     target?: unknown;
+    updateColumns?: readonly PropertyKey[] | undefined;
     excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined;
     chunkSize?: number | undefined;
     returning?: boolean | undefined;
   }) => ({
+    ...upsertOpts,
+    versionColumn: options.versionColumn,
     target: upsertOpts.target ?? options.idColumn,
-    excludeFromUpdate: [...defaultUpsertExclude, ...(upsertOpts.excludeFromUpdate ?? [])],
+    excludeFromUpdate: [
+      ...policy.excluded,
+      ...defaultUpsertExclude,
+      ...(upsertOpts.excludeFromUpdate ?? []),
+    ],
     ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
     ...(upsertOpts.returning === false
       ? { returning: false as const }
@@ -228,6 +241,7 @@ export function createRepoHelpers<TTable extends Table>(
   });
 
   return {
+    policy,
     applySoftDeleteFilter,
     stampInsert,
     stampInsertRows,

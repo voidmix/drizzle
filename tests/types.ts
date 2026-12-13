@@ -61,3 +61,25 @@ export function scopeTypes(pg: PgExecutor) {
     .pluck(people.name);
   return names;
 }
+
+export function writeTypes(pg: PgExecutor, client: SqliteClient) {
+  const users = pgTable("users", {
+    id: integer().primaryKey(),
+    name: text().notNull(),
+    role: text(),
+  });
+  const repo = createPgRepository(pg, users, {
+    idColumn: users.id,
+    writable: { insert: ["id", "name"], update: ["name"] },
+  });
+  repo.updateById(1, { name: "yes" });
+  // @ts-expect-error protected field
+  repo.updateById(1, { role: "no" });
+  // @ts-expect-error protected insert field
+  repo.insert({ id: 1, name: "ok", role: "no" });
+  repo.findOrCreate({ id: 1 }, { name: "alice" });
+  const local = sqliteTable("users", { id: int().primaryKey(), name: sqliteText() });
+  const r = client.repo(local, { idColumn: local.id, writable: { update: ["name"] } });
+  // @ts-expect-error protected id
+  r.updateById(1, { id: 2 });
+}

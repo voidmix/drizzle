@@ -5,6 +5,7 @@ import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Options, type PostgresType, type Sql } from "postgres";
 import { normalizeDbError } from "../core/errors.js";
 import { withDbRetry, type DbRetryOptions } from "../core/retry.js";
+import type { WritePolicy } from "../internal/contracts.js";
 import { pgWithAdvisoryLock, type PgDatabaseHandle, type PgExecutor } from "./queries.js";
 import { createPgRepository, type PgRepository, type PgRepositoryOptions } from "./repository.js";
 
@@ -59,10 +60,14 @@ export interface PgClient<TRelations extends AnyRelations = EmptyRelations> {
   readonly db: PostgresJsDatabase<TRelations>;
   readonly sql: Sql;
   /** Creates a typed repository bound to this PostgreSQL client's Drizzle instance. */
-  repo<TTable extends PgTable, TIdColumn extends IndexColumn & PgColumn>(
+  repo<
+    TTable extends PgTable,
+    TIdColumn extends IndexColumn & PgColumn,
+    const W extends WritePolicy<TTable> = {},
+  >(
     table: TTable,
-    options: PgRepositoryOptions<TTable, TIdColumn>,
-  ): PgRepository<TTable, TIdColumn["_"]["data"]>;
+    options: PgRepositoryOptions<TTable, TIdColumn> & { writable?: W | undefined },
+  ): PgRepository<TTable, TIdColumn["_"]["data"], W>;
   /**
    * Executes Drizzle Kit SQL migrations from `migrationsFolder` (accepts folder path string or `PgMigrateOptions`).
    * Uses a PostgreSQL advisory lock by default so concurrent multi-instance boots serialize safely.

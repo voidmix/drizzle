@@ -1,4 +1,4 @@
-import { getTableColumns, SQL, type Table } from "drizzle-orm";
+import { getTableColumns, SQL, sql, type Column, type Table } from "drizzle-orm";
 import {
   buildCursorPage,
   clampLimit,
@@ -8,7 +8,7 @@ import {
 } from "../core/pagination.js";
 import { conflictUpdateColumns, resolveTableColumnKey } from "../sql/columns.js";
 import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
-import { whereAll } from "../sql/expressions.js";
+import { whereAll, whereAny, increment } from "../sql/expressions.js";
 import { computeSafeBatchSize } from "../sql/utils.js";
 export function normalizeOrderBy<T>(orderBy?: T | readonly T[]): T[] {
   if (!orderBy) return [];
@@ -89,18 +89,68 @@ export function finalizeCursorPage<T>(
   );
 }
 
-export function prepareUpsertPlan<TTable extends Table, TRow>(
+export function prepareUpsertPlan<TTable extends Table, TRow extends object>(
   table: TTable,
   rows: readonly TRow[],
   options: {
-    excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined;
+    excludeFromUpdate?: readonly PropertyKey[] | undefined;
+    updateColumns?: readonly PropertyKey[] | undefined;
+    updateMode?: "all" | "provided" | undefined;
     chunkSize?: number | undefined;
+    versionColumn?: Column | undefined;
+    skipUnchanged?: boolean | undefined;
+    setWhere?: SQL | undefined;
   },
   maxBindParams: number,
 ) {
-  const chunks = prepareBatchChunks(table, rows, options.chunkSize, maxBindParams);
-  const setColumns = conflictUpdateColumns(table, options.excludeFromUpdate ?? []);
-  return { chunks, setColumns, hasUpdateColumns: Object.keys(setColumns).length > 0 };
+  const columns = getTableColumns(table) as Record<string, Column>;
+  const whitelist = options.updateColumns && new Set(options.updateColumns);
+  for (const key of whitelist ?? [])
+    if (!Object.hasOwn(columns, key)) throw new TypeError("Unknown update column: " + String(key));
+  const version = options.versionColumn;
+  const excluded = new Set(options.excludeFromUpdate);
+  if (version) excluded.add(resolveTableColumnKey(table, version));
+  const expressions = Object.entries(conflictUpdateColumns(table) as Record<string, SQL>).filter(
+    ([k]) => !excluded.has(k) && (!whitelist || whitelist.has(k)),
+  );
+  // Keep input order, including repeated conflict keys. Only adjacent equal shapes can share SQL.
+  const groups: (readonly TRow[])[] = [];
+  if (options.updateMode === "provided") {
+    let last: string | undefined;
+    let current: TRow[] = [];
+    for (const row of rows) {
+      const shape = JSON.stringify(
+        Object.keys(row)
+          .filter((key) => Reflect.get(row, key) !== undefined)
+          .sort(),
+      );
+      if (last !== shape) {
+        current = [];
+        groups.push(current);
+        last = shape;
+      }
+      current.push(row);
+    }
+  } else groups.push(rows);
+  return groups.map((group) => {
+    const entries =
+      options.updateMode === "provided"
+        ? expressions.filter(
+            ([k]) => Object.hasOwn(group[0]!, k) && Reflect.get(group[0]!, k) !== undefined,
+          )
+        : expressions;
+    const setColumns: Record<string, SQL> = Object.fromEntries(entries);
+    if (version) setColumns[String(resolveTableColumnKey(table, version))] = increment(version);
+    const changed = options.skipUnchanged
+      ? whereAny(...entries.map(([key, expr]) => sql`${columns[key]} is distinct from ${expr}`))
+      : undefined;
+    return {
+      chunks: prepareBatchChunks(table, group, options.chunkSize, maxBindParams),
+      setColumns,
+      hasUpdateColumns: entries.length > 0,
+      setWhere: whereAll(options.setWhere, changed),
+    };
+  });
 }
 
 export function normalizePaginate(rawPage: number, rawPageSize: number) {

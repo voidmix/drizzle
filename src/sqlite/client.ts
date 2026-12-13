@@ -10,6 +10,7 @@ import type {
   SQLiteColumn,
   SQLiteTable,
 } from "drizzle-orm/sqlite-core";
+import type { WritePolicy } from "../internal/contracts.js";
 import { configurePragmas } from "./pragmas.js";
 import type { SqliteTransactionClient } from "./queries.js";
 import {
@@ -87,10 +88,14 @@ export interface SqliteClient<
   readonly raw: DatabaseSync;
   readonly path: string;
   /** Creates a typed repository bound to this SQLite client. */
-  repo<TTable extends SQLiteTable, TIdColumn extends IndexColumn & SQLiteColumn>(
+  repo<
+    TTable extends SQLiteTable,
+    TIdColumn extends IndexColumn & SQLiteColumn,
+    const W extends WritePolicy<TTable> = {},
+  >(
     table: TTable,
-    options: SqliteRepositoryOptions<TTable, TIdColumn>,
-  ): SqliteRepository<TTable, TIdColumn["_"]["data"]>;
+    options: SqliteRepositoryOptions<TTable, TIdColumn> & { writable?: W | undefined },
+  ): SqliteRepository<TTable, TIdColumn["_"]["data"], W>;
   /** Runs synchronous Drizzle Kit SQL migrations (accepts folder path string or `SqliteMigrateSyncOptions`). */
   migrate(folderOrOptions: string | SqliteMigrateSyncOptions): SqliteMigrateResult;
   /** Lightweight `SELECT 1` liveness probe returning latency in ms (mirrors `PgClient.healthCheck`). */
