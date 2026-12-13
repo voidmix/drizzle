@@ -15,6 +15,7 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
   | "incrementById"
   | "decrementById"
   | "touch"
+  | "replicate"
   | "insertOrIgnore"
   | "findOrCreate"
   | "firstOrCreate"
@@ -32,6 +33,29 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
   const observers = [...(options.hooks ? [options.hooks] : []), ...(options.observers ?? [])];
+  type Methods = PgRepository<TTable, C["_"]["data"]>;
+  function upsert(
+    rows: readonly TInsert[],
+    opts: Partial<PgUpsertOptions<TTable>> & { returning?: boolean | undefined } = {},
+  ) {
+    const data = h.stampInsertRows(rows);
+    const plan = { ...h.buildUpsertOpts(opts), target: opts.target ?? options.idColumn };
+    return opts.returning === false
+      ? pgUpsert(executor, table, data, { ...plan, returning: false })
+      : pgUpsert(executor, table, data, { ...plan, returning: true });
+  }
+  function updateMany(opts: RepositoryUpdateOptions<TTable, PgColumn>) {
+    const plan = {
+      ...h.buildUpdateManyOpts(opts),
+      idColumn: options.idColumn,
+      limit: opts.limit,
+      orderBy: opts.orderBy,
+    };
+    const set = plan.set as typeof opts.set;
+    return opts.returning
+      ? pgUpdateMany(executor, table, { ...plan, set, returning: true })
+      : pgUpdateMany(executor, table, { ...plan, set, returning: false });
+  }
   return {
     async incrementById(id, column, by = 1) {
       const key = resolveTableColumnKey(table, column);
@@ -47,6 +71,10 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
     async touch(id) {
       if (!options.updatedAtColumn) throw new TypeError("touch requires updatedAtColumn");
       return ctx.repo.updateById(id, {});
+    },
+    async replicate(id, overrides) {
+      const current = await ctx.repo.findByIdOrThrow(id);
+      return ctx.repo.insert(h.policy.copy(current, overrides) as TInsert);
     },
     async insertOrIgnore(row) {
       const rows = (await executor
@@ -117,17 +145,7 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
     },
     batchInsert: (rows, batchOpts) =>
       pgBatchInsert(executor, table, h.stampInsertRows(rows), batchOpts),
-    upsert(
-      rows: readonly TInsert[],
-      upsertOpts: Partial<PgUpsertOptions<TTable>> & { returning?: boolean | undefined } = {},
-    ): Promise<never> {
-      return pgUpsert(
-        executor,
-        table,
-        h.stampInsertRows(rows),
-        h.buildUpsertOpts(upsertOpts) as never,
-      ) as Promise<never>;
-    },
+    upsert: upsert as Methods["upsert"],
     async upsertOne(row, upsertOpts = {}) {
       const rows = await ctx.repo.upsert([row], { ...upsertOpts, returning: true });
       return (
@@ -157,12 +175,6 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
         readOpts?.message ?? `Record not found for id "${String(id)}"`,
       );
     },
-    updateMany(updateOpts: RepositoryUpdateOptions<TTable, PgColumn>): Promise<never> {
-      return pgUpdateMany(
-        executor,
-        table,
-        h.buildUpdateManyOpts(updateOpts) as never,
-      ) as Promise<never>;
-    },
+    updateMany: updateMany as Methods["updateMany"],
   };
 }

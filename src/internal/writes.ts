@@ -19,6 +19,13 @@ export function writePolicy<T extends Table>(
         throw new TypeError("Unknown writable field: " + String(key));
     return set;
   };
+  const skipCopy = new Set<Column | undefined>([
+    options.idColumn,
+    options.createdAtColumn,
+    options.updatedAtColumn,
+    options.deletedAtColumn,
+    version,
+  ]);
   const insert = allowed(options.writable?.insert);
   const update = allowed(options.writable?.update);
   const validate = (row: object, mode: "insert" | "update") => {
@@ -51,6 +58,18 @@ export function writePolicy<T extends Table>(
   }
   const bump = version && versionKey ? { [versionKey]: increment(version) } : {};
   return {
+    copy(row: object, overrides: object) {
+      const entries = Object.entries(row).filter(([key]) => {
+        const col = columns[key]!;
+        return (
+          !skipCopy.has(col) &&
+          !col.generated &&
+          !col.generatedIdentity &&
+          (!insert || insert.has(key))
+        );
+      });
+      return { ...Object.fromEntries(entries), ...overrides };
+    },
     validate,
     lookup,
     condition,

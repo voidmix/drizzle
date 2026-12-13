@@ -36,6 +36,11 @@ export function deleteMethods<TTable extends PgTable, C extends IndexColumn & Pg
       .set(patch as never)
       .where(where)
       .returning()) as unknown as TSelect[];
+    if (rows[0])
+      for (const observer of observers) {
+        const hook = action === "softDelete" ? observer.afterSoftDelete : observer.afterRestore;
+        if (hook) await hook(rows[0], commitContext(executor));
+      }
     return rows[0] ?? null;
   }
   return {

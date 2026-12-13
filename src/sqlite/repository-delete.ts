@@ -39,6 +39,11 @@ export function deleteMethods<TTable extends SQLiteTable, C extends IndexColumn 
       .where(where)
       .returning()
       .all() as unknown as TSelect[];
+    if (rows[0])
+      for (const observer of observers) {
+        const hook = action === "softDelete" ? observer.afterSoftDelete : observer.afterRestore;
+        if (hook) runSync(hook, rows[0], commitContext(client.db));
+      }
     return rows[0] ?? null;
   }
   return {

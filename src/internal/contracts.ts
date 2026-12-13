@@ -87,6 +87,8 @@ type VersionOptions = DialectReadOptions & { expectedVersion?: number | undefine
 export interface RepositoryObserver<T extends Table, Id> {
   beforeInsert?: (row: InferInsertModel<T>) => InferInsertModel<T>;
   afterInsert?: (row: InferSelectModel<T>, ctx: CommitContext) => void;
+  afterSoftDelete?: (row: InferSelectModel<T>, ctx: CommitContext) => void;
+  afterRestore?: (row: InferSelectModel<T>, ctx: CommitContext) => void;
   afterUpdate?: (row: InferSelectModel<T>, ctx: CommitContext) => void;
   afterDelete?: (id: Id, ctx: CommitContext) => void;
 }
@@ -234,6 +236,7 @@ export interface DialectRepositoryMethods<
   count(where?: SQL, options?: DialectReadOptions): MaybePromise<number, TMode>;
   exists(where: SQL, options?: DialectReadOptions): MaybePromise<boolean, TMode>;
   existsById(id: TId, options?: DialectReadOptions): MaybePromise<boolean, TMode>;
+  replicate(id: TId, overrides: Partial<Create>): MaybePromise<InferSelectModel<TTable>, TMode>;
   insertOrIgnore(row: Create): MaybePromise<InferSelectModel<TTable> | null, TMode>;
   findOrCreate<M extends Partial<Create>>(
     match: M,
@@ -280,12 +283,12 @@ export interface DialectRepositoryMethods<
     options?: VersionOptions & { message?: string | undefined },
   ): MaybePromise<InferSelectModel<TTable>, TMode>;
   updateMany(
-    options: RepositoryUpdateOptions<TTable, TColumn> & {
+    options: Omit<RepositoryUpdateOptions<TTable, TColumn>, "set"> & {
       set: Allowed<RepositoryUpdateOptions<TTable, TColumn>["set"], W["update"]>;
     } & { returning: true },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   updateMany(
-    options: RepositoryUpdateOptions<TTable, TColumn> & {
+    options: Omit<RepositoryUpdateOptions<TTable, TColumn>, "set"> & {
       set: Allowed<RepositoryUpdateOptions<TTable, TColumn>["set"], W["update"]>;
     } & { returning?: false | undefined },
   ): MaybePromise<number, TMode>;

@@ -62,8 +62,8 @@ export function enhanceSqlite<TClient extends SqliteTransactionClient>(
     findManyAndCount: (options) => sqliteFindManyAndCount(client.db, options),
     cursorPaginate: (options) => sqliteCursorPaginate(client.db, options),
     batchInsert: (table, rows, options) => sqliteBatchInsert(client, table, rows, options),
-    upsert: (table, rows, options) => sqliteUpsert(client, table, rows, options as never) as never,
-    updateMany: (table, options) => sqliteUpdateMany(client, table, options as never) as never,
+    upsert: sqliteUpsert.bind(undefined, client) as EnhancedSqliteDb["upsert"],
+    updateMany: sqliteUpdateMany.bind(undefined, client) as EnhancedSqliteDb["updateMany"],
     deleteByIds: (table, idColumn, ids, options) =>
       sqliteDeleteByIds(client, table, idColumn, ids, options),
     deleteWhere: (table, where) => sqliteDeleteWhere(client.db, table, where),

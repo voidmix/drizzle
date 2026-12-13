@@ -21,6 +21,7 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
   | "incrementById"
   | "decrementById"
   | "touch"
+  | "replicate"
   | "insertOrIgnore"
   | "findOrCreate"
   | "firstOrCreate"
@@ -38,6 +39,29 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
   const observers = [...(options.hooks ? [options.hooks] : []), ...(options.observers ?? [])];
+  type Methods = SqliteRepository<TTable, C["_"]["data"]>;
+  function upsert(
+    rows: readonly TInsert[],
+    opts: Partial<SqliteUpsertOptions<TTable>> & { returning?: boolean | undefined } = {},
+  ) {
+    const data = h.stampInsertRows(rows);
+    const plan = { ...h.buildUpsertOpts(opts), target: opts.target ?? options.idColumn };
+    return opts.returning === false
+      ? sqliteUpsert(client, table, data, { ...plan, returning: false })
+      : sqliteUpsert(client, table, data, { ...plan, returning: true });
+  }
+  function updateMany(opts: RepositoryUpdateOptions<TTable, SQLiteColumn>) {
+    const plan = {
+      ...h.buildUpdateManyOpts(opts),
+      idColumn: options.idColumn,
+      limit: opts.limit,
+      orderBy: opts.orderBy,
+    };
+    const set = plan.set as typeof opts.set;
+    return opts.returning
+      ? sqliteUpdateMany(client, table, { ...plan, set, returning: true })
+      : sqliteUpdateMany(client, table, { ...plan, set, returning: false });
+  }
   return {
     incrementById(id, column, by = 1) {
       const key = resolveTableColumnKey(table, column);
@@ -56,6 +80,10 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
     touch(id) {
       if (!options.updatedAtColumn) throw new TypeError("touch requires updatedAtColumn");
       return ctx.repo.updateById(id, {});
+    },
+    replicate(id, overrides) {
+      const current = ctx.repo.findByIdOrThrow(id);
+      return ctx.repo.insert(h.policy.copy(current, overrides) as TInsert);
     },
     insertOrIgnore(row) {
       const rows = client.db
@@ -117,17 +145,7 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
     },
     batchInsert: (rows, batchOpts) =>
       sqliteBatchInsert(client, table, h.stampInsertRows(rows), batchOpts),
-    upsert(
-      rows: readonly TInsert[],
-      upsertOpts: Partial<SqliteUpsertOptions<TTable>> & { returning?: boolean | undefined } = {},
-    ): never {
-      return sqliteUpsert(
-        client,
-        table,
-        h.stampInsertRows(rows),
-        h.buildUpsertOpts(upsertOpts) as never,
-      ) as never;
-    },
+    upsert: upsert as Methods["upsert"],
     upsertOne: (row, upsertOpts = {}) =>
       ctx.repo.upsert([row], { ...upsertOpts, returning: true })[0] ??
       ctx.repo.findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true }),
@@ -154,8 +172,6 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
         ctx.repo.updateById(id, patch, readOpts),
         readOpts?.message ?? `Record not found for id "${String(id)}"`,
       ),
-    updateMany(updateOpts: RepositoryUpdateOptions<TTable, SQLiteColumn>): never {
-      return sqliteUpdateMany(client, table, h.buildUpdateManyOpts(updateOpts) as never) as never;
-    },
+    updateMany: updateMany as Methods["updateMany"],
   };
 }

@@ -75,6 +75,8 @@ export function writeTypes(pg: PgExecutor, client: SqliteClient) {
   repo.updateById(1, { name: "yes" });
   // @ts-expect-error protected field
   repo.updateById(1, { role: "no" });
+  // @ts-expect-error protected bulk update field
+  repo.updateMany({ where: eq(users.id, 1), set: { role: "no" } });
   // @ts-expect-error protected insert field
   repo.insert({ id: 1, name: "ok", role: "no" });
   repo.findOrCreate({ id: 1 }, { name: "alice" });

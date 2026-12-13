@@ -61,8 +61,8 @@ export function enhancePg<TDb extends PgExecutor>(db: TDb): EnhancedPgDb<TDb> {
     findManyAndCount: (options) => pgFindManyAndCount(db, options),
     cursorPaginate: (options) => pgCursorPaginate(db, options),
     batchInsert: (table, rows, options) => pgBatchInsert(db, table, rows, options),
-    upsert: (table, rows, options) => pgUpsert(db, table, rows, options as never) as Promise<never>,
-    updateMany: (table, options) => pgUpdateMany(db, table, options as never) as Promise<never>,
+    upsert: pgUpsert.bind(undefined, db) as EnhancedPgDb["upsert"],
+    updateMany: pgUpdateMany.bind(undefined, db) as EnhancedPgDb["updateMany"],
     deleteByIds: (table, idColumn, ids, options) =>
       pgDeleteByIds(db, table, idColumn, ids, options),
     deleteWhere: (table, where) => pgDeleteWhere(db, table, where),

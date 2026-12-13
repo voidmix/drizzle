@@ -3,8 +3,8 @@ import test from "node:test";
 import { count, eq, gt } from "drizzle-orm";
 import * as pg from "drizzle-orm/pg-core";
 import * as sq from "drizzle-orm/sqlite-core";
-import { createPgRepository, createPgPivot } from "../dist/pg/query.js";
-import { createSqlitePivot } from "../dist/sqlite/query.js";
+import { enhancePg, createPgRepository, createPgPivot } from "../dist/pg/query.js";
+import { enhanceSqlite, createSqlitePivot } from "../dist/sqlite/query.js";
 import { defineFactory, createTestPg } from "../dist/testing/pg.js";
 import { createTestSqlite } from "../dist/testing/sqlite.js";
 
@@ -228,5 +228,33 @@ for (const isPg of [false, true]) {
     );
     assert.equal((await repo.incrementById(1, users.version, 5)).version, 6);
     assert.equal((await repo.decrementById(1, users.version)).version, 5);
+  });
+
+  contract("replication, lifecycle events and both returning overloads", async (repo, make) => {
+    const events = [];
+    const r = make({
+      hooks: {
+        afterSoftDelete(row) {
+          events.push("delete:" + row.id);
+        },
+        afterRestore(row) {
+          events.push("restore:" + row.id);
+        },
+      },
+    });
+    const copy = await repo.replicate(1, { id: 5, email: "new" });
+    assert.equal(copy.org, 1);
+    await r.softDeleteById(5);
+    await r.restoreById(5);
+    assert.deepEqual(events, ["delete:5", "restore:5"]);
+    const facade = isPg ? enhancePg(repo.db) : enhanceSqlite(repo.client);
+    assert.equal(
+      await facade.updateMany(users, { set: { note: "set" }, where: eq(users.id, 5) }),
+      1,
+    );
+    assert.equal(
+      (await facade.upsert(users, [{ ...seed[0], note: "new" }], { target: users.id }))[0].note,
+      "new",
+    );
   });
 }

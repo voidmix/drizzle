@@ -216,34 +216,23 @@ export function createRepoHelpers<TTable extends Table>(
     };
   };
 
-  const buildUpsertOpts = (upsertOpts: {
-    target?: unknown;
-    updateColumns?: readonly PropertyKey[] | undefined;
-    excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined;
-    chunkSize?: number | undefined;
-    returning?: boolean | undefined;
-  }) => ({
-    ...upsertOpts,
+  const buildUpsertOpts = <
+    TOptions extends { excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined },
+  >(
+    opts: TOptions,
+  ) => ({
+    ...opts,
     versionColumn: options.versionColumn,
-    target: upsertOpts.target ?? options.idColumn,
     excludeFromUpdate: [
       ...policy.excluded,
       ...defaultUpsertExclude,
-      ...(upsertOpts.excludeFromUpdate ?? []),
+      ...(opts.excludeFromUpdate ?? []),
     ],
-    ...(upsertOpts.chunkSize !== undefined ? { chunkSize: upsertOpts.chunkSize } : {}),
-    ...(upsertOpts.returning === false
-      ? { returning: false as const }
-      : { returning: true as const }),
   });
 
   const buildUpdateManyOpts = (updateOpts: RepositoryUpdateOptions<TTable, Column>) => ({
     where: applySoftDeleteFilter(requireWriteWhere(updateOpts.where), updateOpts.includeDeleted)!,
     set: Object.keys(updateOpts.set).length ? stampUpdatedAt(updateOpts.set) : updateOpts.set,
-    idColumn: options.idColumn,
-    ...(updateOpts.limit !== undefined ? { limit: updateOpts.limit } : {}),
-    ...(updateOpts.orderBy ? { orderBy: updateOpts.orderBy } : {}),
-    ...(updateOpts.returning ? { returning: true as const } : { returning: false as const }),
   });
 
   return {
