@@ -70,6 +70,8 @@ export interface CreateSqliteClientOptions<TRelations extends AnyRelations = Emp
   migrationsFolder?: string | undefined;
   /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
   relations?: TRelations | undefined;
+  /** Opt in to statement timings with createQueryDebugger from @voidmix/drizzle/debug. */
+  debug?: { wrapSqlite(client: DatabaseSync): DatabaseSync } | undefined;
   /** Optional Drizzle query logger. */
   logger?: DrizzleSQLiteConfig<TRelations>["logger"] | undefined;
   /** Additional Drizzle SQLite config overrides (`jit`, `paramsInErrors`, `codecs`). */
@@ -175,7 +177,7 @@ function initializeSqliteClient<TRelations extends AnyRelations>(
   configurePragmas(raw, options, isMemory, readOnly);
 
   const db = drizzle({
-    client: raw,
+    client: options.debug?.wrapSqlite(raw) ?? raw,
     ...options.drizzleConfig,
     ...(options.relations !== undefined ? { relations: options.relations } : {}),
     ...(options.logger !== undefined ? { logger: options.logger } : {}),

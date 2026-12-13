@@ -4,6 +4,7 @@ export default defineConfig({
   entry: {
     index: "src/index.ts",
     "sql/index": "src/sql/index.ts",
+    "debug/index": "src/debug/index.ts",
     "cache/index": "src/cache/index.ts",
     "pg/index": "src/pg/index.ts",
     "pg/query": "src/pg/query.ts",
@@ -29,6 +30,7 @@ export default defineConfig({
       "drizzle-kit",
       /^drizzle-kit\//,
       "postgres",
+      "sql-formatter",
       "@electric-sql/pglite",
     ],
   },

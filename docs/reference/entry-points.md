@@ -2,7 +2,7 @@
 
 [Documentation](../README.md)
 
-The package exposes 13 ESM entry points. Install `drizzle-orm` v1 as a peer. The tables list additional runtime requirements for each import. Prefer a `/query` entry point when your application manages its own driver.
+The package exposes 14 ESM entry points. Install `drizzle-orm` v1 as a peer. The tables list additional runtime requirements for each import. Prefer a `/query` entry point when your application manages its own driver.
 
 ## Shared utilities
 
@@ -10,6 +10,7 @@ The package exposes 13 ESM entry points. Install `drizzle-orm` v1 as a peer. The
 | ------------------------ | --------------- | -------------------------------------------------------------------------------------------- |
 | `@voidmix/drizzle`       | `drizzle-orm`   | Errors, retries, monitoring, pruning, pagination, and all shared SQL helpers                 |
 | `@voidmix/drizzle/sql`   | `drizzle-orm`   | [Expressions](../guides/sql.md), column selection, sorting, cursors, and affected row counts |
+| `@voidmix/drizzle/debug` | `sql-formatter` | [SQL formatting, statement timings, and slow query logs](../guides/debugging.md)             |
 | `@voidmix/drizzle/cache` | None            | [Batch loaders and query caches](../guides/caching.md)                                       |
 | `@voidmix/drizzle/kit`   | `drizzle-kit`   | [Migration configuration](../guides/migrations.md)                                           |
 

@@ -51,6 +51,8 @@ export interface CreatePgClientOptions<TRelations extends AnyRelations = EmptyRe
   postgresOptions?: Options<Record<string, PostgresType>> | undefined;
   /** Optional Drizzle v1 `defineRelations(...)` object for typed `db.query.*` relational queries. */
   relations?: TRelations | undefined;
+  /** Opt in to statement timings with createQueryDebugger from @voidmix/drizzle/debug. */
+  debug?: { wrapPg(client: Sql): Sql } | undefined;
   /** Optional Drizzle query logger. */
   logger?: DrizzlePgConfig<TRelations>["logger"] | undefined;
   /** Additional Drizzle PostgreSQL config overrides (`jit`, `paramsInErrors`, `codecs`). */
@@ -145,7 +147,7 @@ export function createPgClient<TRelations extends AnyRelations = EmptyRelations>
   });
 
   const db = drizzle({
-    client,
+    client: options.debug?.wrapPg(client) ?? client,
     ...options.drizzleConfig,
     ...(options.relations !== undefined ? { relations: options.relations } : {}),
     ...(options.logger !== undefined ? { logger: options.logger } : {}),

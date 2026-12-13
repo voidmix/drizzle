@@ -10,6 +10,7 @@ Start with the [in-memory SQLite example](../README.md#quick-start) or [connect 
 | Filter reads, control writes, or recover deleted rows   | [Repositories](guides/repositories.md)                                                                                              |
 | Manage join tables or process large datasets            | [Relationship writes](guides/repositories.md#relationship-writes) and [pagination](guides/repositories.md#pagination-and-traversal) |
 | Handle retries, locks, and side effects                 | [Transactions and observers](guides/transactions.md)                                                                                |
+| Format SQL and trace slow queries                       | [Query debugging](guides/debugging.md)                                                                                              |
 | Build search filters, sort results, or aggregate JSON   | [SQL expressions](guides/sql.md)                                                                                                    |
 | Batch requests and invalidate cached results            | [Batching and caching](guides/caching.md)                                                                                           |
 | Generate migrations, back up SQLite, or run maintenance | [Migrations and maintenance](guides/migrations.md)                                                                                  |

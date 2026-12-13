@@ -12,6 +12,7 @@ import {
   cachedQuery,
   invalidateTags,
 } from "@voidmix/drizzle/cache";
+import { createQueryDebugger } from "@voidmix/drizzle/debug";
 import {
   pgFindForUpdate,
   createPgClient,
@@ -375,6 +376,51 @@ test("PG – default migration lock must work with maxConnections=1", async (t) 
         ]);
       });
       const demo = pgTable("demo", { id: pgInt().primaryKey(), score: pgInt() });
+      await t.test(
+        "debug times PostgreSQL queries through transactions and savepoints",
+        async () => {
+          const events = [];
+          const traced = createPgClient({
+            ...connection,
+            maxConnections: 2,
+            debug: createQueryDebugger({
+              logAll: true,
+              slowThresholdMs: 10,
+              logger: (event) => events.push(event),
+            }),
+          });
+          try {
+            await traced.sql`select 1`;
+            assert.deepEqual(events, []);
+            await traced.transaction(async (tx) => {
+              const repo = traced.repo(demo, { idColumn: demo.id }).withTx(tx);
+              assert.deepEqual(await repo.insert({ id: 17, score: 9 }), { id: 17, score: 9 });
+              await tx.transaction(async (nested) => {
+                const rows = await nested.execute(sql`select ${"private value"}::text as value`);
+                assert.equal(rows[0].value, "private value");
+              });
+            });
+            assert.equal(events.length, 2);
+            assert.match(events[0].sql, /INSERT INTO/);
+            assert.match(events[1].sql, /\$1/);
+            await Promise.all([
+              traced.db.execute(sql`select pg_sleep(0.025)`),
+              traced.db.execute(sql`select 42`),
+            ]);
+            assert.equal(events.length, 4);
+            const sleep = events.find((e) => /pg_sleep/i.test(e.sql));
+            assert.ok(sleep.slow && sleep.durationMs >= 20);
+            await assert.rejects(traced.db.execute(sql`select 1 / 0`));
+            assert.equal(events.length, 5);
+            assert.equal(events[4].status, "error");
+            assert.ok(events.every((event) => event.dialect === "postgresql"));
+            assert.doesNotMatch(JSON.stringify(events), /private value|division by zero/);
+          } finally {
+            await traced.close(0);
+            await client.sql`delete from demo where id=17`;
+          }
+        },
+      );
       const parallel = await Promise.all(
         [client, other].map((c) =>
           c.repo(demo, { idColumn: demo.id }).findOrCreate({ id: 88 }, { score: 1 }),

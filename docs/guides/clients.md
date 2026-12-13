@@ -4,6 +4,8 @@
 
 Both clients expose `db` for Drizzle queries and `repo(table, options)` for [repository operations](repositories.md). The examples assume your tables already exist. See [migrations](migrations.md) to create them.
 
+Pass `debug` to either client to [format SQL and time individual statements](debugging.md).
+
 ## PostgreSQL
 
 Install `postgres` with `bun add postgres` and set `DATABASE_URL`. The managed client owns a postgres.js pool. Reuse it across requests and call `await pg.close()` during shutdown.

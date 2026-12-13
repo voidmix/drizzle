@@ -85,6 +85,10 @@
     "./testing/sqlite": {
       "types": "./dist/testing/sqlite.d.ts",
       "import": "./dist/testing/sqlite.js"
+    },
+    "./debug": {
+      "types": "./dist/debug/index.d.ts",
+      "import": "./dist/debug/index.js"
     }
   },
   "publishConfig": {
@@ -112,6 +116,7 @@
     "oxlint": "1.97.0",
     "postgres": "4.3.0",
     "publint": "^0.3.25",
+    "sql-formatter": "15.10.0",
     "tsdown": "0.23.8",
     "type-fest": "^6.0.3",
     "typescript": "6.0.3"
@@ -120,7 +125,8 @@
     "@electric-sql/pglite": ">=0.2.0",
     "drizzle-kit": ">=1.0.0-rc.1 || >=1.0.0",
     "drizzle-orm": ">=1.0.0-rc.1 || >=1.0.0",
-    "postgres": ">=3.4.0 || >=4.0.0"
+    "postgres": ">=3.4.0 || >=4.0.0",
+    "sql-formatter": "^15.10.0"
   },
   "peerDependenciesMeta": {
     "@electric-sql/pglite": {
@@ -130,6 +136,9 @@
       "optional": true
     },
     "postgres": {
+      "optional": true
+    },
+    "sql-formatter": {
       "optional": true
     }
   },

@@ -65,4 +65,4 @@ const monitor = createDbMonitor({
 const total = await monitor.measure("users.count", () => people.count());
 ```
 
-Only operations wrapped in `measure` emit events. Use `onOperation` to receive every result. Events include timing, status, and a normalized code on failure. They exclude SQL parameters.
+Only operations wrapped in `measure` emit events. Use `onOperation` to receive every result. Events include timing, status, and a normalized code on failure. They exclude SQL parameters. See [query debugging](debugging.md) for automatic per-statement timings and slow query logs.

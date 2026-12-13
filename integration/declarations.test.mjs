@@ -13,6 +13,13 @@ test("built subpaths preserve repository inference without type-fest on the cons
   const source =
     contracts +
     `
+ import {createQueryDebugger, formatSql, type QueryEvent} from "@voidmix/drizzle/debug";
+ import {createSqliteClient} from "@voidmix/drizzle/sqlite/client";
+ import {createPgClient} from "@voidmix/drizzle/pg/client";
+ const debug = createQueryDebugger({logger(event: QueryEvent) { void event.durationMs; }});
+ const sqlite = createSqliteClient({path: ":memory:", debug});
+ const pg = createPgClient({url: "postgres://localhost", debug});
+ const formatted: string = formatSql("select $1", "postgresql");
  import type {PgClient} from "@voidmix/drizzle/pg/client";
  import {defineFactory} from "@voidmix/drizzle/testing/pg";
  import {definePruner} from "@voidmix/drizzle";
@@ -39,7 +46,8 @@ test("built subpaths preserve repository inference without type-fest on the cons
   const read = host.readFile.bind(host);
   const exists = host.fileExists.bind(host);
   host.readFile = (p) => (p === file ? source : read(p));
-  host.fileExists = (p) => !p.includes("/type-fest/") && exists(p);
+  host.fileExists = (p) =>
+    !p.includes("/type-fest/") && !p.includes("/sql-formatter/") && exists(p);
   const program = ts.createProgram([file], options, host);
   const diagnostics = ts.getPreEmitDiagnostics(program);
   assert.equal(diagnostics.length, 0, ts.formatDiagnostics(diagnostics, host));

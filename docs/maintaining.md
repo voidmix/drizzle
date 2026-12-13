@@ -11,6 +11,7 @@ The [public entry points](reference/entry-points.md) correspond to the `exports`
 | [Core](../src/core) and [SQL](../src/sql)           | Errors, retries, operation timing, pagination, expressions, and column helpers                     |
 | [Internal modules](../src/internal)                 | Shared repository contracts, query planning, lifecycle rules, write policies, and commit callbacks |
 | [PostgreSQL](../src/pg) and [SQLite](../src/sqlite) | Dialect-specific execution, repositories, transactions, clients, and migrations                    |
+| [Debug](../src/debug)                               | Optional statement timing, SQL formatting, and slow query logs                                     |
 | [Cache](../src/cache)                               | Request loaders, cache stores, and invalidation                                                    |
 | [Kit](../src/kit) and [testing](../src/testing)     | Drizzle Kit configuration, fixtures, factories, and assertions                                     |
 

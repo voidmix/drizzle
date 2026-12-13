@@ -68,6 +68,18 @@ test("built subpath exports isolate drivers transitively and never reference unr
     }
   }
 
+  // Formatting and driver instrumentation stay in the explicit debug subpath.
+  assert.deepEqual([...collectTransitiveExternalImports("debug/index.js")], ["sql-formatter"]);
+  const pkg = JSON.parse(fs.readFileSync(path.join(distDir, "../package.json"), "utf8"));
+  assert.equal(pkg.peerDependenciesMeta["sql-formatter"].optional, true);
+  for (const [name, entry] of Object.entries<{ import: string }>(pkg.exports)) {
+    if (name === "./debug") continue;
+    const external = collectTransitiveExternalImports(
+      path.relative(distDir, path.resolve(distDir, "..", entry.import)),
+    );
+    assert.equal(external.has("sql-formatter"), false, name);
+  }
+
   // ./cache must have ZERO external runtime dependencies (100% Edge / Browser / Node / Bun pure)
   assert.deepEqual([...collectTransitiveExternalImports("cache/index.js")], []);
 

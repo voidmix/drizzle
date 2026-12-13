@@ -40,7 +40,7 @@ const query = pg.db
 const { sql: sqlText, params } = toSql(query);
 ```
 
-`toSql` exposes bound parameters for inspection. Avoid logging sensitive values. Use `pickColumns` to explicitly select public fields when new table columns should stay private by default.
+`toSql` exposes bound parameters for inspection. Use [`formatSql`](debugging.md#format-sql-without-executing-it) to display SQL with placeholders. Avoid logging sensitive values. Use `pickColumns` to explicitly select public fields when new table columns should stay private by default.
 
 ## Counters and JSON
 

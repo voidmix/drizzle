@@ -13,6 +13,7 @@ bun add @voidmix/drizzle drizzle-orm
 The package ships as tree-shakeable ESM. It has no direct runtime dependencies. Install the peers for the features you use.
 
 - Add `postgres` for the managed [PostgreSQL client](docs/guides/clients.md#postgresql). If you already have a Drizzle connection, use `@voidmix/drizzle/pg/query` with your existing driver.
+- Add `sql-formatter` for optional [SQL formatting and slow query logs](docs/guides/debugging.md).
 - Add `drizzle-kit` as a development dependency to [generate migrations](docs/guides/migrations.md).
 - Add `@electric-sql/pglite` as a development dependency for [in-process PostgreSQL tests](docs/guides/testing.md).
 
