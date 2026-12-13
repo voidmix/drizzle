@@ -1,0 +1,25 @@
+docs/repository-plan.md
+  s_fe5ef528d4d02d::t_6f02bd2df5a1e6 1,3,5,19,21-35
+  s_fe5ef528d4d02d::t_e2c2aaa40f6fdb 7-17,36-42
+  s_fe5ef528d4d02d::t_57ff1cd3593d43 43-48
+README.md
+  s_fe5ef528d4d02d::t_e2c2aaa40f6fdb 294-435
+integration/declarations.test.mjs
+  s_fe5ef528d4d02d::t_41f48d8d909b3f 1-47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "5b4d0385dbfc58be97b936487bc028f1cfa1cdd1",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
