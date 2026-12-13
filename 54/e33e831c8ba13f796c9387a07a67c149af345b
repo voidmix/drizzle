@@ -1,0 +1,22 @@
+docs/reference/upgrading.md
+  s_fe5ef528d4d02d::t_0251e43a8ae957 5-11
+docs/guides/repositories.md
+  s_fe5ef528d4d02d::t_f80c908c53c47f 11-12,92-93,132
+  s_fe5ef528d4d02d::t_d90834402e8c43 133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "54e33e831c8ba13f796c9387a07a67c149af345b",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
