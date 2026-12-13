@@ -1,3 +1,5 @@
+import { createMaintenance } from "./maintenance.js";
+export { formatFtsMatchQuery } from "./functions.js";
 import fs from "node:fs";
 import path from "node:path";
 import { backup, DatabaseSync } from "node:sqlite";
@@ -79,9 +81,8 @@ export interface SqliteIntegrityResult {
   result: string;
 }
 
-export interface SqliteClient<
-  TRelations extends AnyRelations = EmptyRelations,
-> extends SqliteTransactionClient {
+export interface SqliteClient<TRelations extends AnyRelations = EmptyRelations>
+  extends SqliteTransactionClient, ReturnType<typeof createMaintenance> {
   /** Strongly-typed Drizzle v1 `node-sqlite` database instance. */
   readonly db: NodeSQLiteDatabase<TRelations>;
   /** Direct escape hatch to Node / Bun built-in `DatabaseSync` (for FTS5, PRAGMAs, custom SQL). */
@@ -184,6 +185,7 @@ function initializeSqliteClient<TRelations extends AnyRelations>(
     db,
     raw,
     path: options.path,
+    ...createMaintenance(raw),
     repo(table, repoOptions) {
       return createSqliteRepository(client, table, repoOptions);
     },
@@ -253,20 +255,4 @@ function initializeSqliteClient<TRelations extends AnyRelations>(
   }
 
   return client;
-}
-
-/**
- * Safely quotes user search terms for SQLite FTS5 `MATCH` queries so punctuation
- * (hyphens, colons, quotes, operators) never triggers FTS5 syntax errors.
- */
-export function formatFtsMatchQuery(input: string, options?: { prefix?: boolean }): string {
-  const terms = input
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t.length > 0)
-    .map((term) => {
-      const escaped = `"${term.replaceAll('"', '""')}"`;
-      return options?.prefix ? `${escaped}*` : escaped;
-    });
-  return terms.join(" ");
 }

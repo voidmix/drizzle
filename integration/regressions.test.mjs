@@ -3,7 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { currentTimestamp, whereAll } from "@voidmix/drizzle";
+import { createDbMonitor, currentTimestamp, whereAll } from "@voidmix/drizzle";
 import {
   createMemoryCache,
   createNamespacedCache,
@@ -12,7 +12,14 @@ import {
   cachedQuery,
   invalidateTags,
 } from "@voidmix/drizzle/cache";
-import { createPgClient, createPgRepository } from "@voidmix/drizzle/pg";
+import {
+  pgFindForUpdate,
+  createPgClient,
+  createPgRepository,
+  pgJsonbContains,
+  pgJsonbSet,
+  pgJsonbRemove,
+} from "@voidmix/drizzle/pg";
 import {
   createSqliteClient,
   enhanceSqlite,
@@ -311,6 +318,22 @@ test("PG – default migration lock must work with maxConnections=1", async (t) 
         assert.deepEqual(committed, [1]);
       });
       assert.deepEqual(committed, [1, 2]);
+      await client.transaction(async (tx) => {
+        assert.equal((await pgFindForUpdate(tx, { table: demo, limit: 1 }))[0].id, 2);
+        await other.transaction(async (tx2) => {
+          assert.deepEqual(await pgFindForUpdate(tx2, { table: demo, skipLocked: true }), []);
+        });
+        const set = pgJsonbSet(sql`'{}'::jsonb`, ["a,b"], { key: 1 });
+        const jsonRows = await tx.execute(
+          sql`select ${set} as added,${pgJsonbRemove(set, ["a,b"])} as removed`,
+        );
+        assert.deepEqual(jsonRows[0].added, { "a,b": { key: 1 } });
+        assert.deepEqual(jsonRows[0].removed, {});
+        const [contains] = await tx.execute(
+          sql`select ${pgJsonbContains(set, { "a,b": { key: 1 } })} as matches`,
+        );
+        assert.equal(contains.matches, true);
+      });
     } finally {
       clearTimeout(timer);
       await Promise.all([client.close(0), other.close(0)]);
@@ -488,4 +511,34 @@ test("SQLite savepoints isolate afterCommit callbacks and observers", (t) => {
   );
   assert.equal(repo.count(), 3);
   assert.deepEqual(seen, [0, 1, 3, 4]);
+});
+
+test("explicit operation timing and SQLite maintenance", async (t) => {
+  const { client } = fixture(t);
+  const seen = [];
+  const monitor = createDbMonitor({
+    slowThresholdMs: 0,
+    onSlowOperation: (e) => seen.push(e),
+    onOperation() {
+      throw Error("metrics offline");
+    },
+  });
+  const stats = monitor.measure("stats", () => client.stats());
+  assert.ok(stats.pageCount > 0 && stats.bytes > 0);
+  client.optimize();
+  client.vacuum();
+  assert.equal(client.checkpoint().busy, 0);
+  assert.throws(() => client.checkpoint("bad"), /mode/);
+  assert.equal(await monitor.measure("async", async () => 2), 2);
+  await assert.rejects(
+    monitor.measure("failure", async () => {
+      throw Error("db");
+    }),
+    /db/,
+  );
+  assert.deepEqual(
+    seen.map((e) => e.status),
+    ["ok", "ok", "error"],
+  );
+  assert.equal(seen[2].code, "UNKNOWN");
 });

@@ -88,9 +88,9 @@ export const pgIStartsWith = (column: SQLWrapper, value: string): SQL =>
 export const pgIEndsWith = (column: SQLWrapper, value: string): SQL =>
   buildIlikeExpr(column, value, "endsWith");
 
-/** Parameterized PostgreSQL JSONB containment check (`column @> CAST($1 AS jsonb)`). */
+/** Parameterized PostgreSQL JSONB containment check through text to avoid driver double encoding. */
 export const pgJsonbContains = (column: SQLWrapper, subset: unknown): SQL =>
-  sql`${column} @> CAST(${JSON.stringify(subset)} AS jsonb)`;
+  sql`${column} @> CAST(CAST(${JSON.stringify(subset)} AS text) AS jsonb)`;
 
 /**
  * Parameterized PostgreSQL JSONB top-level key existence check (`jsonb_exists(column, CAST($1 AS text))`).
@@ -98,3 +98,24 @@ export const pgJsonbContains = (column: SQLWrapper, subset: unknown): SQL =>
  */
 export const pgJsonbHasKey = (column: SQLWrapper, key: string): SQL =>
   sql`jsonb_exists(${column}, CAST(${key} AS text))`;
+
+function jsonPath(path: readonly string[]) {
+  if (!path.length) throw new TypeError("Expected a non-empty JSONB path");
+  return sql`ARRAY[${sql.join(
+    path.map((key) => sql`CAST(${key} AS text)`),
+    sql`, `,
+  )}]`;
+}
+
+export function pgJsonbSet(
+  column: SQLWrapper,
+  path: readonly string[],
+  value: unknown,
+  createMissing = true,
+) {
+  const json = JSON.stringify(value);
+  if (json === undefined) throw new TypeError("Invalid JSONB value");
+  return sql`jsonb_set(${column},${jsonPath(path)},CAST(CAST(${json} AS text) AS jsonb),${createMissing})`;
+}
+export const pgJsonbRemove = (column: SQLWrapper, path: readonly string[]) =>
+  sql`${column} #- ${jsonPath(path)}`;

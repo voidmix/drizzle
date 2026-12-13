@@ -397,3 +397,20 @@ export async function pgTryWithAdvisoryLock<T>(
     return { acquired: true as const, value: await fn(tx) };
   });
 }
+
+/** Claim a bounded set inside an existing transaction. Process and mark rows before commit. */
+export async function pgFindForUpdate<T extends PgTable>(
+  tx: PgTransactionHandle,
+  options: PgFindManyOptions<T> & { skipLocked?: boolean; noWait?: boolean },
+): Promise<InferSelectModel<T>[]> {
+  if (options.skipLocked && options.noWait) throw new TypeError("Choose skipLocked or noWait");
+  const lock = options.skipLocked
+    ? { skipLocked: true as const }
+    : options.noWait
+      ? { noWait: true as const }
+      : {};
+  return (await buildPgSelectQuery(tx, options)
+    .limit(clampLimit(options.limit, { defaultLimit: 50, maxLimit: 10000 }))
+    .offset(normalizeNonNegativeInt(options.offset, 0))
+    .for("update", lock)) as unknown as InferSelectModel<T>[];
+}

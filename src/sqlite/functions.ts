@@ -66,3 +66,18 @@ export const sqliteJsonAgg = <TExpr extends SQLWrapper>(expr: TExpr): SQL<InferS
   sql<InferSqlValue<TExpr>[]>`coalesce(json_group_array(${jsonValue(expr)}), '[]')`.mapWith((val) =>
     parseSqliteJson<InferSqlValue<TExpr>[]>(val),
   );
+/**
+ * Safely quotes user search terms for SQLite FTS5 `MATCH` queries so punctuation
+ * (hyphens, colons, quotes, operators) never triggers FTS5 syntax errors.
+ */
+export function formatFtsMatchQuery(input: string, options?: { prefix?: boolean }): string {
+  const terms = input
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0)
+    .map((term) => {
+      const escaped = `"${term.replaceAll('"', '""')}"`;
+      return options?.prefix ? `${escaped}*` : escaped;
+    });
+  return terms.join(" ");
+}
