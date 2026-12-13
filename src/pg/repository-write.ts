@@ -4,12 +4,17 @@ import { DbOptimisticLockError } from "../core/errors.js";
 import type { RepositoryUpdateOptions } from "../internal/contracts.js";
 import { beginEffects, flushEffects, commitContext, activeEffects } from "../internal/effects.js";
 import { requireFound } from "../internal/extensions.js";
+import { resolveTableColumnKey } from "../sql/columns.js";
+import { increment } from "../sql/expressions.js";
 import { pgBatchInsert, pgUpdateMany, pgUpsert, type PgUpsertOptions } from "./queries.js";
 import type { RepoContext, PgRepository } from "./repository-types.js";
 export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgColumn>(
   ctx: RepoContext<TTable, C>,
 ): Pick<
   PgRepository<TTable, C["_"]["data"]>,
+  | "incrementById"
+  | "decrementById"
+  | "touch"
   | "insertOrIgnore"
   | "findOrCreate"
   | "firstOrCreate"
@@ -28,6 +33,21 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
   type TInsert = InferInsertModel<TTable>;
   const observers = [...(options.hooks ? [options.hooks] : []), ...(options.observers ?? [])];
   return {
+    async incrementById(id, column, by = 1) {
+      const key = resolveTableColumnKey(table, column);
+      if (!Number.isFinite(by)) throw new TypeError("Invalid increment");
+      const rows = await ctx.repo.updateMany({
+        where: eq(options.idColumn, id),
+        set: { [key]: increment(column, by) } as RepositoryUpdateOptions<TTable, PgColumn>["set"],
+        returning: true,
+      });
+      return rows[0] ?? null;
+    },
+    decrementById: (id, column, by = 1) => ctx.repo.incrementById(id, column, -by),
+    async touch(id) {
+      if (!options.updatedAtColumn) throw new TypeError("touch requires updatedAtColumn");
+      return ctx.repo.updateById(id, {});
+    },
     async insertOrIgnore(row) {
       const rows = (await executor
         .insert(table)

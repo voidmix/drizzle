@@ -16,6 +16,7 @@ import type {
   RepositoryUpdateOptions,
 } from "./contracts.js";
 import { normalizePaginate, requireWriteWhere } from "./plans.js";
+import { cursorOrder, type WindowOptions } from "./window.js";
 import { writePolicy } from "./writes.js";
 // Convert the same clock reading independently for each lifecycle column.
 function stamp(column: Column | undefined, value: Date | string | number) {
@@ -193,17 +194,22 @@ export function createRepoHelpers<TTable extends Table>(
     };
   };
 
-  const buildCursorOpts = (cursorOpts: {
-    orderBy: readonly CursorSpec<TTable>[];
-    cursor?: string | null | undefined;
-    limit?: number | undefined;
-    where?: SQL | undefined;
-    includeDeleted?: boolean | undefined;
-  }) => {
+  const buildCursorOpts = (
+    cursorOpts: WindowOptions & {
+      orderBy: readonly CursorSpec<TTable>[];
+      cursor?: string | null | undefined;
+      limit?: number | undefined;
+      where?: SQL | undefined;
+      includeDeleted?: boolean | undefined;
+    },
+  ) => {
     const effectiveWhere = applySoftDeleteFilter(cursorOpts.where, cursorOpts.includeDeleted);
     return {
       table,
-      orderBy: cursorOpts.orderBy,
+      orderBy: cursorOrder(cursorOpts, options.idColumn, String(idKey)),
+      before: cursorOpts.before,
+      after: cursorOpts.after,
+      strict: cursorOpts.strict,
       ...(cursorOpts.cursor !== undefined ? { cursor: cursorOpts.cursor } : {}),
       ...(cursorOpts.limit !== undefined ? { limit: cursorOpts.limit } : {}),
       ...(effectiveWhere ? { where: effectiveWhere } : {}),

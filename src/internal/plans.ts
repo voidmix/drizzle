@@ -1,15 +1,10 @@
 import { getTableColumns, SQL, sql, type Column, type Table } from "drizzle-orm";
-import {
-  buildCursorPage,
-  clampLimit,
-  decodeCursor,
-  encodeCursor,
-  type CursorPage,
-} from "../core/pagination.js";
+import { clampLimit, encodeCursor, type CursorPage } from "../core/pagination.js";
 import { conflictUpdateColumns, resolveTableColumnKey } from "../sql/columns.js";
-import { buildKeysetCursor, extractKeysetCursor, type KeysetColumnSpec } from "../sql/cursor.js";
+import { extractKeysetCursor } from "../sql/cursor.js";
 import { whereAll, whereAny, increment } from "../sql/expressions.js";
 import { computeSafeBatchSize } from "../sql/utils.js";
+import { windowQuery, windowPage, type WindowOptions } from "./window.js";
 export function normalizeOrderBy<T>(orderBy?: T | readonly T[]): T[] {
   if (!orderBy) return [];
   return Array.isArray(orderBy) ? [...orderBy] : [orderBy as T];
@@ -61,13 +56,7 @@ export function prepareIdChunks<TId>(
   return planChunks([...new Set(ids)], chunkSize, maxBindParams);
 }
 
-export function prepareCursorQuery(options: {
-  table: Table;
-  orderBy: readonly KeysetColumnSpec[];
-  cursor?: string | null | undefined;
-  limit?: number | undefined;
-  where?: SQL | undefined;
-}) {
+export function prepareCursorQuery(options: WindowOptions & { table: Table }) {
   const keys = new Set<string>();
   for (const { key, column } of options.orderBy) {
     if (keys.has(key) || resolveTableColumnKey(options.table, column) !== key)
@@ -75,17 +64,15 @@ export function prepareCursorQuery(options: {
     keys.add(key);
   }
   const limit = clampLimit(options.limit, { defaultLimit: 25, maxLimit: 200 });
-  const keyset = buildKeysetCursor(options.orderBy, decodeCursor(options.cursor));
-  return { limit, where: whereAll(options.where, keyset.where), orderBy: keyset.orderBy };
+  return { limit, ...windowQuery(options) };
 }
-
 export function finalizeCursorPage<T>(
   rows: readonly T[],
   limit: number,
-  orderBy: readonly KeysetColumnSpec[],
+  options: WindowOptions,
 ): CursorPage<T> {
-  return buildCursorPage(rows, limit, (item) =>
-    encodeCursor(extractKeysetCursor(item as Record<string, unknown>, orderBy)),
+  return windowPage(rows, limit, options, (item) =>
+    encodeCursor(extractKeysetCursor(item as Record<string, unknown>, options.orderBy)),
   );
 }
 

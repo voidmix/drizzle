@@ -1,6 +1,7 @@
-import { eq, type InferSelectModel } from "drizzle-orm";
+import { type SQL, asc, desc, eq, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { buildOffsetPage } from "../core/pagination.js";
+import type { Projection } from "../internal/contracts.js";
 import { requireFound, soleRow } from "../internal/extensions.js";
 import { resolveTableColumnKey } from "../sql/columns.js";
 import {
@@ -16,6 +17,10 @@ export function readMethods<TTable extends SQLiteTable, C extends IndexColumn & 
   ctx: RepoContext<TTable, C>,
 ): Pick<
   SqliteRepository<TTable, C["_"]["data"]>,
+  | "latest"
+  | "oldest"
+  | "aggregate"
+  | "groupBy"
   | "sole"
   | "findByIdsOrThrow"
   | "doesntExist"
@@ -36,6 +41,32 @@ export function readMethods<TTable extends SQLiteTable, C extends IndexColumn & 
   const { client, table, options, h } = ctx;
   type TSelect = InferSelectModel<TTable>;
   return {
+    latest(column, where) {
+      resolveTableColumnKey(table, column);
+      return ctx.repo.findMany({ where, orderBy: desc(column), limit: 1 })[0] ?? null;
+    },
+    oldest(column, where) {
+      resolveTableColumnKey(table, column);
+      return ctx.repo.findMany({ where, orderBy: asc(column), limit: 1 })[0] ?? null;
+    },
+    aggregate({ select, where }) {
+      const rows = client.db
+        .select(select as Record<string, SQL>)
+        .from(table as SQLiteTable)
+        .where(h.applySoftDeleteFilter(where))
+        .all();
+      return rows[0]! as Projection<typeof select>;
+    },
+    groupBy({ by, select, where }) {
+      if (!by.length) throw new TypeError("groupBy requires columns");
+      for (const column of by) resolveTableColumnKey(table, column);
+      return client.db
+        .select(select as Record<string, SQL>)
+        .from(table as SQLiteTable)
+        .where(h.applySoftDeleteFilter(where))
+        .groupBy(...by)
+        .all() as Projection<typeof select>[];
+    },
     sole(where) {
       return soleRow(ctx.repo.findMany({ where, limit: 2 }));
     },

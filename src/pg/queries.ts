@@ -15,7 +15,7 @@ import type {
   PgQueryResultHKT,
   PgTable,
 } from "drizzle-orm/pg-core";
-import { buildCursorPage, encodeCursor, clampLimit, type CursorPage } from "../core/pagination.js";
+import { encodeCursor, clampLimit, type CursorPage } from "../core/pagination.js";
 import {
   type DialectBatchInsertOptions,
   type DialectCursorPaginateOptions,
@@ -33,6 +33,7 @@ import {
   prepareUpsertPlan,
   requireWriteWhere,
 } from "../internal/plans.js";
+import { windowPage } from "../internal/window.js";
 import { extractKeysetCursor } from "../sql/cursor.js";
 import { whereAll } from "../sql/expressions.js";
 import { extractAffectedRowCount } from "../sql/utils.js";
@@ -170,7 +171,7 @@ export async function pgCursorPaginate<TTable extends PgTable>(
       .where(where)
       .orderBy(...orderBy)
       .limit(limit + 1);
-    const page = buildCursorPage(rows, limit, ({ item, precise: values }) =>
+    const page = windowPage(rows, limit, options, ({ item, precise: values }) =>
       encodeCursor(extractKeysetCursor({ ...item, ...values }, options.orderBy)),
     );
     return { ...page, items: page.items.map(({ item }) => item as InferSelectModel<TTable>) };
@@ -180,7 +181,7 @@ export async function pgCursorPaginate<TTable extends PgTable>(
   const rows = (await filtered
     .orderBy(...orderBy)
     .limit(limit + 1)) as unknown as InferSelectModel<TTable>[];
-  return finalizeCursorPage(rows, limit, options.orderBy);
+  return finalizeCursorPage(rows, limit, options);
 }
 
 /**

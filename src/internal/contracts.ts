@@ -9,8 +9,11 @@ import type {
 import type { Simplify } from "type-fest";
 import type { CursorPage, OffsetPage } from "../core/pagination.js";
 import type { KeysetColumnSpec } from "../sql/cursor.js";
+import type { InferSqlValue } from "../sql/utils.js";
 import type { CommitContext } from "./effects.js";
 import type { WalkOptions, PruneOptions } from "./iteration.js";
+import type { WindowOptions } from "./window.js";
+export type Projection<S> = { [K in keyof S]: InferSqlValue<S[K]> };
 export type TableColumn<T extends Table> = T["_"]["columns"][keyof T["_"]["columns"]];
 export type TableKey<T extends Table> = keyof T["_"]["columns"] & string;
 export type CursorSpec<T extends Table> = KeysetColumnSpec<TableKey<T>>;
@@ -30,6 +33,9 @@ export interface DialectBatchInsertOptions {
 
 export interface DialectCursorPaginateOptions<TTable extends Table> {
   table: TTable;
+  before?: string | null | undefined;
+  after?: string | null | undefined;
+  strict?: boolean | undefined;
   orderBy: readonly KeysetColumnSpec[];
   cursor?: string | null | undefined;
   limit?: number | undefined;
@@ -143,7 +149,35 @@ export interface DialectRepositoryMethods<
   onlyDeleted(): this;
   softDeleteWhere(where: SQL): MaybePromise<number, TMode>;
   restoreWhere(where: SQL): MaybePromise<number, TMode>;
+  incrementById(
+    id: TId,
+    column: TableColumn<TTable> & { _: { data: number } },
+    by?: number,
+  ): MaybePromise<InferSelectModel<TTable> | null, TMode>;
+  decrementById(
+    id: TId,
+    column: TableColumn<TTable> & { _: { data: number } },
+    by?: number,
+  ): MaybePromise<InferSelectModel<TTable> | null, TMode>;
+  touch(id: TId): MaybePromise<InferSelectModel<TTable> | null, TMode>;
   forceDeleteById(id: TId): MaybePromise<boolean, TMode>;
+  latest(
+    column: TableColumn<TTable>,
+    where?: SQL,
+  ): MaybePromise<InferSelectModel<TTable> | null, TMode>;
+  oldest(
+    column: TableColumn<TTable>,
+    where?: SQL,
+  ): MaybePromise<InferSelectModel<TTable> | null, TMode>;
+  aggregate<S extends Record<string, SQL>>(options: {
+    select: S;
+    where?: SQL;
+  }): MaybePromise<{ [K in keyof S]: InferSqlValue<S[K]> }, TMode>;
+  groupBy<S extends Record<string, SQL | TableColumn<TTable>>>(options: {
+    by: readonly TableColumn<TTable>[];
+    select: S;
+    where?: SQL;
+  }): MaybePromise<{ [K in keyof S]: InferSqlValue<S[K]> }[], TMode>;
   sole(where?: SQL): MaybePromise<InferSelectModel<TTable>, TMode>;
   pluck<C extends TableColumn<TTable>>(
     column: C,
@@ -188,13 +222,15 @@ export interface DialectRepositoryMethods<
     orderBy?: DialectFindManyOptions<TTable, TColumn>["orderBy"];
     includeDeleted?: boolean | undefined;
   }): MaybePromise<OffsetPage<InferSelectModel<TTable>>, TMode>;
-  cursorPaginate(options: {
-    orderBy: readonly CursorSpec<TTable>[];
-    cursor?: string | null | undefined;
-    limit?: number | undefined;
-    where?: SQL | undefined;
-    includeDeleted?: boolean | undefined;
-  }): MaybePromise<CursorPage<InferSelectModel<TTable>>, TMode>;
+  cursorPaginate(
+    options: Omit<WindowOptions, "orderBy"> & {
+      orderBy: readonly CursorSpec<TTable>[];
+      cursor?: string | null | undefined;
+      limit?: number | undefined;
+      where?: SQL | undefined;
+      includeDeleted?: boolean | undefined;
+    },
+  ): MaybePromise<CursorPage<InferSelectModel<TTable>>, TMode>;
   count(where?: SQL, options?: DialectReadOptions): MaybePromise<number, TMode>;
   exists(where: SQL, options?: DialectReadOptions): MaybePromise<boolean, TMode>;
   existsById(id: TId, options?: DialectReadOptions): MaybePromise<boolean, TMode>;

@@ -11,6 +11,7 @@ export interface LimitClampOptions {
 export interface CursorPage<T> {
   items: T[];
   nextCursor: string | null;
+  prevCursor?: string | null;
   hasMore: boolean;
 }
 

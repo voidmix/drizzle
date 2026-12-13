@@ -4,6 +4,8 @@ import { DbOptimisticLockError } from "../core/errors.js";
 import type { RepositoryUpdateOptions } from "../internal/contracts.js";
 import { commitContext } from "../internal/effects.js";
 import { requireFound } from "../internal/extensions.js";
+import { resolveTableColumnKey } from "../sql/columns.js";
+import { increment } from "../sql/expressions.js";
 import {
   sqliteBatchInsert,
   sqliteUpdateMany,
@@ -16,6 +18,9 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
   ctx: RepoContext<TTable, C>,
 ): Pick<
   SqliteRepository<TTable, C["_"]["data"]>,
+  | "incrementById"
+  | "decrementById"
+  | "touch"
   | "insertOrIgnore"
   | "findOrCreate"
   | "firstOrCreate"
@@ -34,6 +39,24 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
   type TInsert = InferInsertModel<TTable>;
   const observers = [...(options.hooks ? [options.hooks] : []), ...(options.observers ?? [])];
   return {
+    incrementById(id, column, by = 1) {
+      const key = resolveTableColumnKey(table, column);
+      if (!Number.isFinite(by)) throw new TypeError("Invalid increment");
+      const rows = ctx.repo.updateMany({
+        where: eq(options.idColumn, id),
+        set: { [key]: increment(column, by) } as RepositoryUpdateOptions<
+          TTable,
+          SQLiteColumn
+        >["set"],
+        returning: true,
+      });
+      return rows[0] ?? null;
+    },
+    decrementById: (id, column, by = 1) => ctx.repo.incrementById(id, column, -by),
+    touch(id) {
+      if (!options.updatedAtColumn) throw new TypeError("touch requires updatedAtColumn");
+      return ctx.repo.updateById(id, {});
+    },
     insertOrIgnore(row) {
       const rows = client.db
         .insert(table)

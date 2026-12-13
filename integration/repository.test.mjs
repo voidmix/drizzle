@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { eq, gt } from "drizzle-orm";
+import { count, eq, gt } from "drizzle-orm";
 import * as pg from "drizzle-orm/pg-core";
 import * as sq from "drizzle-orm/sqlite-core";
 import { createPgRepository, createPgPivot } from "../dist/pg/query.js";
@@ -203,5 +203,30 @@ for (const isPg of [false, true]) {
     await assert.rejects(async () => repo.prune({}), /where/);
     assert.deepEqual(await repo.prune(pruneOpts), { matched: 3, deleted: 3 });
     assert.equal(await repo.count(), 5);
+  });
+
+  contract("bidirectional keysets, aggregates and arithmetic", async (repo) => {
+    const order = {
+      orderBy: [{ key: "org", column: users.org, direction: "asc" }],
+      tieBreaker: "id",
+      limit: 1,
+    };
+    const first = await repo.cursorPaginate({ ...order, after: null });
+    const second = await repo.cursorPaginate({ ...order, after: first.nextCursor });
+    const back = await repo.cursorPaginate({ ...order, before: second.prevCursor });
+    assert.equal(first.items[0].id, 1);
+    assert.equal(second.items[0].id, 3);
+    assert.deepEqual(back.items, first.items);
+    await assert.rejects(async () => repo.cursorPaginate({ ...order, after: "invalid" }), /cursor/);
+    assert.equal((await repo.latest(users.id)).id, 3);
+    assert.equal((await repo.oldest(users.id)).id, 1);
+    const org = repo.scope(eq(users.org, 1));
+    assert.equal((await org.aggregate({ select: { total: count() } })).total, 2);
+    assert.equal(
+      (await repo.groupBy({ by: [users.org], select: { org: users.org, total: count() } })).length,
+      2,
+    );
+    assert.equal((await repo.incrementById(1, users.version, 5)).version, 6);
+    assert.equal((await repo.decrementById(1, users.version)).version, 5);
   });
 }

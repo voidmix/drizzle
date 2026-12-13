@@ -165,7 +165,7 @@ export function sqliteCursorPaginate<TTable extends SQLiteTable>(
     .orderBy(...orderBy)
     .limit(limit + 1)
     .all() as unknown as InferSelectModel<TTable>[];
-  return finalizeCursorPage(rows, limit, options.orderBy);
+  return finalizeCursorPage(rows, limit, options);
 }
 
 /**
