@@ -1,0 +1,64 @@
+docs/guides/transactions.md
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 68
+integration/debug.test.mjs
+  s_fe5ef528d4d02d::t_94d130d807bae2 44-47,50-54,75-82,101-108,110-119
+  s_fe5ef528d4d02d::t_d283cd41020f88 1-43,48-49,55-74,83-100,109,120-125
+tsdown.config.ts
+  s_fe5ef528d4d02d::t_fdf3eded2e12a8 7,33
+docs/README.md
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 13
+docs/maintaining.md
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 14
+src/sqlite/client.ts
+  s_fe5ef528d4d02d::t_fdf3eded2e12a8 73-74,180
+integration/declarations.test.mjs
+  s_fe5ef528d4d02d::t_d283cd41020f88 16-22
+  s_fe5ef528d4d02d::t_94d130d807bae2 49-50
+src/debug/drivers.ts
+  s_fe5ef528d4d02d::t_025082df0ece4a 1-25,27-72
+  s_fe5ef528d4d02d::t_36397b1f3433bc 26
+README.md
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 16
+src/pg/client.ts
+  s_fe5ef528d4d02d::t_fdf3eded2e12a8 54-55,150
+docs/guides/clients.md
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 7-8
+package.json
+  s_fe5ef528d4d02d::t_fdf3eded2e12a8 88-91,119,128-129,140-141
+  s_fe5ef528d4d02d::t_ca20248d830118 142
+src/debug/index.ts
+  s_fe5ef528d4d02d::t_025082df0ece4a 1-25,30-31,36-58,63-73,75-77,79-81,83-85
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 59-62
+  s_fe5ef528d4d02d::t_94d130d807bae2 26-29,32-35
+  s_fe5ef528d4d02d::t_36397b1f3433bc 74,78,82
+docs/guides/debugging.md
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 1-74
+docs/guides/sql.md
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 43
+docs/reference/entry-points.md
+  s_fe5ef528d4d02d::t_5c76adb094e3ff 5,13
+integration/regressions.test.mjs
+  s_fe5ef528d4d02d::t_94d130d807bae2 15,379-390,392-423
+  s_fe5ef528d4d02d::t_d283cd41020f88 391
+tests/exports.test.ts
+  s_fe5ef528d4d02d::t_d283cd41020f88 71-74,76,80-82
+  s_fe5ef528d4d02d::t_94d130d807bae2 75,77-79
+bun.lock
+  s_fe5ef528d4d02d::t_acb19561645eae 16,26,32,169-170,173-174,177-178,195-196,199-200,219-222,225-226,233-234
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "1921aad7c5a033ecba1dbf4e6b00e884f67f0112",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
