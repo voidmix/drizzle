@@ -1,0 +1,38 @@
+integration/repository.test.mjs
+  s_fe5ef528d4d02d::t_3ff3eff637fe68 1-90
+src/internal/lifecycle.ts
+  s_fe5ef528d4d02d::t_45c681c2d4a99f 34-37,42,44-62,98-101,106,117-119,122,129,140,191,235-239
+  s_fe5ef528d4d02d::t_5433c5277441d7 13
+src/internal/plans.ts
+  s_fe5ef528d4d02d::t_45c681c2d4a99f 9,65,71-76
+src/internal/extensions.ts
+  s_fe5ef528d4d02d::t_45c681c2d4a99f 13-23
+tests/types.ts
+  s_fe5ef528d4d02d::t_3ff3eff637fe68 45-63
+src/sqlite/repository.ts
+  s_fe5ef528d4d02d::t_45c681c2d4a99f 10-17,56,73,75,84-125,216-221,225-228,231-252
+src/internal/contracts.ts
+  s_fe5ef528d4d02d::t_45c681c2d4a99f 11-14,69,72,74,76,88-97,99-101,103-107,139,204,206-207,239,241-242
+  s_fe5ef528d4d02d::t_5433c5277441d7 1-8,98,102
+src/sql/columns.ts
+  s_fe5ef528d4d02d::t_45c681c2d4a99f 58
+src/pg/repository.ts
+  s_fe5ef528d4d02d::t_45c681c2d4a99f 10-17,52,70,72,77,80-120,216-218,222-225,228-247
+  s_fe5ef528d4d02d::t_e6094fef429d1e 227
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "a7ed1e29db5d750eab3ade0ad016cfa225c4b3be",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
