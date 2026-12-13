@@ -1,0 +1,41 @@
+src/core/monitor.ts
+  s_fe5ef528d4d02d::t_b69ce8102d89dd 1,4-7,10-13,17-63
+  s_fe5ef528d4d02d::t_765cc1bc716a4d 2-3,8-9,14-16,64
+src/index.ts
+  s_fe5ef528d4d02d::t_765cc1bc716a4d 5
+src/pg/functions.ts
+  s_fe5ef528d4d02d::t_0cdee4b9d6b283 91,93,118
+  s_fe5ef528d4d02d::t_b69ce8102d89dd 102-107,110-117,120-121
+  s_fe5ef528d4d02d::t_765cc1bc716a4d 101,108-109,119
+src/pg/queries.ts
+  s_fe5ef528d4d02d::t_b69ce8102d89dd 403-415
+  s_fe5ef528d4d02d::t_765cc1bc716a4d 400-402,416
+src/sqlite/maintenance.ts
+  s_fe5ef528d4d02d::t_b69ce8102d89dd 1-2,4-5,7-30
+  s_fe5ef528d4d02d::t_765cc1bc716a4d 3,6,31
+src/sqlite/client.ts
+  s_fe5ef528d4d02d::t_b69ce8102d89dd 1-2,84-85,188
+src/sqlite/functions.ts
+  s_fe5ef528d4d02d::t_b69ce8102d89dd 69-83
+integration/regressions.test.mjs
+  s_fe5ef528d4d02d::t_c95f9d90355c8a 327,330-331
+  s_fe5ef528d4d02d::t_b69ce8102d89dd 6,15-18,20-22,321-326,328-329,336,515-543
+  s_fe5ef528d4d02d::t_0cdee4b9d6b283 19,332-335
+  s_fe5ef528d4d02d::t_8f2ab3fcff71fa 544
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "084a4483f9384c5dceaa55415e02122d954b3581",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
