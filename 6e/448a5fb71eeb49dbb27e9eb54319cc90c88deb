@@ -1,0 +1,54 @@
+src/internal/lifecycle.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 226
+src/sqlite/queries.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 17,133,136-137,314,317-318,324
+src/testing/sqlite.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 38
+tests/types.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 5-10,81-82
+integration/regressions.test.mjs
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 308-314
+integration/repository.test.mjs
+  s_fe5ef528d4d02d::t_ee75a81fcfe209 6,9,261-275
+  s_fe5ef528d4d02d::t_c8895c7ddd8d84 276
+src/internal/contracts.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 103-105
+src/internal/plans.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 88,132,134-138
+src/internal/iteration.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 52-65
+src/testing/pg.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 71
+src/index.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 6-8
+src/sqlite/repository-write.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 118,121,124
+src/pg/queries.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 19,134,137-138,331,334-335,341
+src/pg/repository-write.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 107,110,113
+src/testing/factory.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 38-46
+src/core/retry.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 5,7
+src/internal/writes.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 13-23
+src/internal/window.ts
+  s_fe5ef528d4d02d::t_07ed634ec3b9ac 15,21-22,29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "6e448a5fb71eeb49dbb27e9eb54319cc90c88deb",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
