@@ -8,6 +8,8 @@ The `users` table has a generated numeric ID, a unique email, a name, and an org
 
 ## Views and reads
 
+Create the base repository once per client. Reuse it for common reads, then derive a scope or transaction-bound view when needed. Keep request-specific views local to the request.
+
 ```ts
 import { count, eq, gt } from "drizzle-orm";
 
@@ -87,6 +89,8 @@ By default, omitted properties still take their insert defaults. Use `updateMode
 
 Use `updateMany({ where, set })` for a shared patch. Both `updateMany` and `deleteWhere` require a predicate. Single-chunk inserts, upserts, and deletions by ID skip extra transaction round trips.
 
+For large imports, keep adjacent rows in the same shape when using `updateMode: "provided"`. Each change in the set of supplied fields starts a separate group of statements. Reserve `batchUpdate` for ordered per-row writes with individual checks.
+
 ## Soft deletes and restoration
 
 Configure `deletedAtColumn` to hide soft-deleted rows from ordinary reads. Use `withDeleted()` for all rows, `onlyDeleted()` for deleted rows, or `includeDeleted` for one read.
@@ -124,6 +128,8 @@ Use `createSqlitePivot(client, table, options)` from `/sqlite/query` for SQLite.
 ## Pagination and traversal
 
 End the sort order with a unique key. For example, when users share the same `updatedAt` timestamp, `tieBreaker: "id"` adds the ID in ascending order. You can also specify each sort column explicitly.
+
+For deep pages, index the equality filters followed by the ordering columns. For example, an organization-scoped query ordered by ascending `score` and `id` can use an index on `(org_id, score, id)`. When all sort columns are non-nullable and use the same direction, the cursor uses a row comparison. Nullable keys and mixed directions use explicit comparisons to preserve ordering. Check the execution plan with representative data.
 
 ```ts
 const order = {

@@ -2,6 +2,13 @@
 
 [Documentation](../README.md)
 
+## Upgrading to 0.4.0
+
+- Use columns from the repository's own table. Cursor keys must match the Drizzle property names of their columns. The repository rejects duplicate keys. Review [pagination and indexing](../guides/repositories.md#pagination-and-traversal) for composite sorts.
+- Existing deletes still remove rows permanently. Configure `deletedAtColumn` and call [soft delete methods](../guides/repositories.md#soft-deletes-and-restoration) to keep rows recoverable.
+- Writable fields and version checks are opt-in. Before enabling them, check insert and update allowlists and add a separate non-null integer version column with a database default. Upserts still apply insert defaults to omitted fields unless you select `updateMode: "provided"`.
+- Use [managed transactions](../guides/transactions.md) for post-commit callbacks. If those callbacks fail, the transaction has already committed.
+
 ## Upgrading to 0.3.2
 
 ### Transactions and migrations
