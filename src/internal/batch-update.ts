@@ -49,7 +49,6 @@ function buildUpdate<T extends Table>(
     if (expectedVersion !== undefined) h.policy.validateVersion(expectedVersion);
     return h.stampUpdatedAt(set as Record<string, unknown>);
   });
-  const keys = new Set(patches.flatMap(Object.keys));
   const types: SQLChunk[] = [];
   const fields: ((i: number) => SQLChunk)[] = [];
   function field(column: Column | undefined, value: (i: number) => SQLChunk) {
@@ -69,7 +68,9 @@ function buildUpdate<T extends Table>(
     where = whereAll(where, or(isNull(expected), eq(versionColumn, expected)))!;
   }
   const set: Record<string, SQL> = { ...h.policy.bump };
-  for (const key of keys) {
+  // Keep column order and SQL text stable across permutations of the same batch.
+  const keys = new Set(patches.flatMap(Object.keys));
+  for (const key of [...keys].sort()) {
     const column = columns[key]!;
     if (column === versionColumn) continue;
     const supplied = (patch: Record<string, unknown>) =>
@@ -81,7 +82,10 @@ function buildUpdate<T extends Table>(
     if (patches.every(supplied)) set[key] = value;
     else {
       // A missing field keeps its old value. An explicit null clears it.
-      const present = field(undefined, (i) => (supplied(patches[i]!) ? sql`true` : sql`false`));
+      const present = field(undefined, (i) => {
+        const flag = supplied(patches[i]!);
+        return sql.param(dialect === "pg" ? flag : Number(flag));
+      });
       set[key] = sql`case when ${present} then ${value} else ${column} end`;
     }
   }
@@ -127,26 +131,34 @@ export function* batchUpdatePlans<T extends Table, Item extends Patch>(
   }
   let pending: Item[] = [];
   const ids = new Set<unknown>();
-  const keys = new Set<string>();
+  const counts = new Map<string, number>();
+  function countFields(fields: string[]) {
+    for (const key of fields) counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  function exceedsBudget(size: number) {
+    // Each partially supplied column needs a presence flag in every tuple.
+    let width = overhead + counts.size;
+    if ((width + counts.size) * size <= budget) return false;
+    for (const count of counts.values()) if (count < size) width++;
+    return width * size > budget;
+  }
   function flush() {
     const group = pending;
     pending = [];
     ids.clear();
-    keys.clear();
+    counts.clear();
     return group.length === 1 ? { item: group[0]! } : buildUpdate(ctx, group, dialect, keyOf);
   }
   for (const item of items) {
     const id = keyOf(item.id);
-    const fields = Object.keys(item.set);
+    const fields = Object.keys(item.set).filter((key) => Reflect.get(item.set, key) !== undefined);
     const single =
       (typeof id !== "string" && typeof id !== "number" && typeof id !== "bigint") ||
       Object.hasOwn(item.set, h.idKey) ||
       fields.some(
         (key) => !Object.hasOwn(columns, key) || Reflect.get(item.set, key) instanceof SQL,
       ) ||
-      (!options.updatedAtColumn &&
-        !options.versionColumn &&
-        !fields.some((key) => Reflect.get(item.set, key) !== undefined));
+      (!options.updatedAtColumn && !options.versionColumn && !fields.length);
     if (single) {
       if (pending.length) yield flush();
       yield { item };
@@ -154,15 +166,13 @@ export function* batchUpdatePlans<T extends Table, Item extends Patch>(
     }
     // A target may match only once in UPDATE FROM. Split before a repeated ID so
     // the next patch sees its predecessor's version and returns its own snapshot.
-    for (const key of fields) keys.add(key);
+    countFields(fields);
     if (
       pending.length &&
-      (ids.has(id) ||
-        pending.length >= chunkSize ||
-        (keys.size + overhead) * (pending.length + 1) > budget)
+      (ids.has(id) || pending.length >= chunkSize || exceedsBudget(pending.length + 1))
     ) {
       yield flush();
-      for (const key of fields) keys.add(key);
+      countFields(fields);
     }
     pending.push(item);
     ids.add(id);

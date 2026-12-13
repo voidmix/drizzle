@@ -2,6 +2,10 @@
 
 [Documentation](../README.md)
 
+## Upgrading to 0.4.1
+
+[`batchUpdate`](../guides/repositories.md#updating-different-rows) now combines compatible updates into one statement per chunk. Returned rows still follow input order. For triggers or constraints that depend on the order of individual writes, pass `{ chunkSize: 1 }` to keep sequential execution.
+
 ## Upgrading to 0.4.0
 
 - Use columns from the repository's own table. Cursor keys must match the Drizzle property names of their columns. The repository rejects duplicate keys. Review [pagination and indexing](../guides/repositories.md#pagination-and-traversal) for composite sorts.

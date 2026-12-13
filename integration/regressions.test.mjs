@@ -134,6 +134,12 @@ test("SQLite – batchUpdate bounds statement size and preserves column codecs",
   assert.deepEqual(rows[0], { recordId: "record-999", payload: { index: 999 }, changedAt: now });
   assert.deepEqual(rows.at(-1), { recordId: "record-0", payload: { index: 0 }, changedAt: now });
   params.length = 0;
+  const sparse = client.repo(records, { idColumn: records.recordId });
+  sparse.batchUpdate(
+    patches.map(({ id, set }, i) => ({ id, set: i % 2 ? { changedAt: null } : set })),
+  );
+  assert.ok(params.length > 1 && params.every((count) => count <= 900));
+  params.length = 0;
   repo.batchUpdate(patches.slice(0, 3), { chunkSize: 1 });
   assert.equal(params.length, 3);
 });

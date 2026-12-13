@@ -156,6 +156,22 @@ for (const isPg of [false, true]) {
       );
       await assert.rejects(async () => repo.batchUpdate(batch, { chunkSize: 0 }), /chunkSize/);
       assert.deepEqual(await repo.batchUpdate([]), []);
+      updates.length = 0;
+      const mixed = [
+        { id: 1, set: { note: null } },
+        { id: 2, set: { org: 8 } },
+      ];
+      await repo.batchUpdate(mixed);
+      const reversed = await repo.batchUpdate(mixed.toReversed());
+      assert.equal(updates.length, 2);
+      assert.equal(updates[0], updates[1]);
+      assert.deepEqual(
+        reversed.map(({ id, org, note }) => [id, org, note]),
+        [
+          [2, 8, "four"],
+          [1, 5, null],
+        ],
+      );
     },
     {
       logQuery(q) {
