@@ -1,6 +1,6 @@
 import { Column, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { LiteralUnion, Simplify } from "type-fest";
-import { buildCastExpr } from "../core/_internal.js";
+import { buildCastExpr } from "../sql/cast.js";
 import type { InferSqlValue } from "../sql/utils.js";
 
 export type SqliteCastType = LiteralUnion<"TEXT" | "INTEGER" | "REAL" | "NUMERIC" | "BLOB", string>;

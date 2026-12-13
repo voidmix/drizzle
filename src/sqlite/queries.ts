@@ -13,6 +13,14 @@ import type {
   SQLiteColumn,
   SQLiteTable,
 } from "drizzle-orm/sqlite-core";
+import { clampLimit, type CursorPage } from "../core/pagination.js";
+import {
+  type DialectBatchInsertOptions,
+  type DialectCursorPaginateOptions,
+  type DialectFindManyOptions,
+  type DialectUpdateManyBaseOptions,
+  type DialectUpsertOptions,
+} from "../internal/contracts.js";
 import {
   finalizeCursorPage,
   normalizeNonNegativeInt,
@@ -22,13 +30,7 @@ import {
   prepareIdChunks,
   prepareUpsertPlan,
   requireWriteWhere,
-  type DialectBatchInsertOptions,
-  type DialectCursorPaginateOptions,
-  type DialectFindManyOptions,
-  type DialectUpdateManyBaseOptions,
-  type DialectUpsertOptions,
-} from "../core/_internal.js";
-import { clampLimit, type CursorPage } from "../core/pagination.js";
+} from "../internal/plans.js";
 import { whereAll } from "../sql/expressions.js";
 import { extractAffectedRowCount } from "../sql/utils.js";
 

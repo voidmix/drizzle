@@ -10,13 +10,14 @@ import type {
   SQLiteColumn,
   SQLiteTable,
 } from "drizzle-orm/sqlite-core";
-import type { SqliteTransactionClient, SyncResult } from "./queries.js";
+import { configurePragmas } from "./pragmas.js";
+import type { SqliteTransactionClient } from "./queries.js";
 import {
   createSqliteRepository,
   type SqliteRepository,
   type SqliteRepositoryOptions,
 } from "./repository.js";
-import { runSync } from "./sync.js";
+import { createTransaction } from "./transaction.js";
 
 export interface SqliteMigrateSyncOptions {
   /** Path to Drizzle Kit v1 migrations directory (`<timestamp>_<name>/migration.sql` subdirectories). */
@@ -102,8 +103,6 @@ export interface SqliteClient<
   close(): void;
 }
 
-const VALID_SYNCHRONOUS_MODES = new Set(["OFF", "NORMAL", "FULL", "EXTRA"]);
-
 /**
  * Async SQLite migration runner with optional pre-migration hot backup and post-migration integrity check.
  */
@@ -166,40 +165,7 @@ function initializeSqliteClient<TRelations extends AnyRelations>(
   isMemory: boolean,
   readOnly: boolean,
 ): SqliteClient<TRelations> {
-  raw.exec(
-    options.foreignKeys === false ? "PRAGMA foreign_keys = OFF;" : "PRAGMA foreign_keys = ON;",
-  );
-  if (!readOnly) {
-    const useWal = !isMemory && (options.wal ?? true);
-    if (useWal) raw.exec("PRAGMA journal_mode = WAL;");
-
-    const busyTimeoutMs = options.busyTimeoutMs ?? 5000;
-    if (typeof busyTimeoutMs !== "number" || !Number.isFinite(busyTimeoutMs) || busyTimeoutMs < 0) {
-      throw new Error(`Invalid SQLite busyTimeoutMs: ${String(busyTimeoutMs)}`);
-    }
-    if (busyTimeoutMs > 0) raw.exec(`PRAGMA busy_timeout = ${Math.floor(busyTimeoutMs)};`);
-
-    const syncMode = options.synchronous ?? (useWal ? "NORMAL" : undefined);
-    if (syncMode !== undefined) {
-      if (!VALID_SYNCHRONOUS_MODES.has(syncMode)) {
-        throw new Error(`Invalid SQLite synchronous PRAGMA mode: "${String(syncMode)}"`);
-      }
-      raw.exec(`PRAGMA synchronous = ${syncMode};`);
-    }
-
-    if (options.tempStoreMemory ?? true) raw.exec("PRAGMA temp_store = MEMORY;");
-
-    if (options.cacheSizeKb !== undefined) {
-      if (
-        typeof options.cacheSizeKb !== "number" ||
-        !Number.isFinite(options.cacheSizeKb) ||
-        options.cacheSizeKb <= 0
-      ) {
-        throw new Error(`Invalid SQLite cacheSizeKb: ${String(options.cacheSizeKb)}`);
-      }
-      raw.exec(`PRAGMA cache_size = -${Math.floor(options.cacheSizeKb)};`);
-    }
-  }
+  configurePragmas(raw, options, isMemory, readOnly);
 
   const db = drizzle({
     client: raw,
@@ -207,7 +173,6 @@ function initializeSqliteClient<TRelations extends AnyRelations>(
     ...(options.relations !== undefined ? { relations: options.relations } : {}),
     ...(options.logger !== undefined ? { logger: options.logger } : {}),
   }) as NodeSQLiteDatabase<TRelations>;
-  let txDepth = 0;
 
   const client: SqliteClient<TRelations> = {
     db,
@@ -241,28 +206,7 @@ function initializeSqliteClient<TRelations extends AnyRelations>(
         ...(integrityOk !== undefined ? { integrityOk } : {}),
       };
     },
-    transaction<T>(fn: () => SyncResult<T>): T {
-      const savepoint = txDepth > 0 ? `sp_${txDepth}` : undefined;
-      raw.exec(savepoint ? `SAVEPOINT ${savepoint}` : "BEGIN IMMEDIATE");
-      txDepth += 1;
-      try {
-        const result = runSync(fn);
-        raw.exec(savepoint ? `RELEASE SAVEPOINT ${savepoint}` : "COMMIT");
-        return result;
-      } catch (error) {
-        // ON CONFLICT ROLLBACK may have already ended the entire transaction.
-        if (raw.isTransaction === false) throw error;
-        if (savepoint) {
-          raw.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
-          raw.exec(`RELEASE SAVEPOINT ${savepoint}`);
-        } else {
-          raw.exec("ROLLBACK");
-        }
-        throw error;
-      } finally {
-        txDepth -= 1;
-      }
-    },
+    transaction: createTransaction(raw),
     healthCheck() {
       const started = performance.now();
       raw.prepare("SELECT 1").get();

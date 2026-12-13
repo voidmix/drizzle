@@ -1,5 +1,5 @@
 import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
-import type { DialectEnhancedMethods } from "../core/_internal.js";
+import type { DialectEnhancedMethods } from "../internal/contracts.js";
 import {
   pgBatchInsert,
   pgCountRows,

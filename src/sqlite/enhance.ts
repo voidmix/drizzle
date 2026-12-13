@@ -1,5 +1,5 @@
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
-import type { DialectEnhancedMethods } from "../core/_internal.js";
+import type { DialectEnhancedMethods } from "../internal/contracts.js";
 import {
   sqliteBatchInsert,
   sqliteCountRows,

@@ -1,7 +1,19 @@
 import { sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import type { LiteralUnion, Simplify } from "type-fest";
-import { buildCastExpr, buildIlikeExpr } from "../core/_internal.js";
+import { buildCastExpr } from "../sql/cast.js";
+import { escapeLikePattern } from "../sql/expressions.js";
+function buildIlikeExpr(
+  column: SQLWrapper,
+  value: string,
+  mode: "contains" | "startsWith" | "endsWith",
+): SQL {
+  const escaped = escapeLikePattern(value);
+  const pattern =
+    mode === "contains" ? `%${escaped}%` : mode === "startsWith" ? `${escaped}%` : `%${escaped}`;
+  return sql`${column} ILIKE ${pattern} ESCAPE '\\'`;
+}
+
 import type { InferSqlValue } from "../sql/utils.js";
 
 export type PgCastType = LiteralUnion<

@@ -1,16 +1,15 @@
 import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Simplify } from "type-fest";
+import { buildOffsetPage } from "../core/pagination.js";
 import {
-  applyRepoExtensions,
-  createRepoHelpers,
-  requireFound,
   type DialectReadOptions,
   type RepositoryUpdateOptions,
   type DialectRepositoryMethods,
   type DialectRepositoryOptions,
-} from "../core/_internal.js";
-import { buildOffsetPage } from "../core/pagination.js";
+} from "../internal/contracts.js";
+import { applyRepoExtensions, requireFound } from "../internal/extensions.js";
+import { createRepoHelpers } from "../internal/lifecycle.js";
 import { extractAffectedRowCount } from "../sql/utils.js";
 import {
   sqliteBatchInsert,
