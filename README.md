@@ -291,6 +291,148 @@ const pg = await createTestPg({ migrationsFolder: "./drizzle", relations });
 const sqlite = createTestSqlite({ ddl: "CREATE TABLE ...", relations });
 ```
 
+## Repository guide
+
+The examples use a PostgreSQL client `pg`, a `users` table with an automatically generated ID, a unique email, a numeric version defaulting to 1 and nullable deletion time. SQLite exposes the same repository operations synchronously. Keep using `db.query` for relational reads and `db.select` for arbitrary projections and joins.
+
+### Views and reads
+
+```ts
+import { count, eq, gt } from "drizzle-orm";
+
+const people = pg
+  .repo(users, {
+    idColumn: users.id,
+    versionColumn: users.version,
+    deletedAtColumn: users.deletedAt,
+    updatedAtColumn: users.updatedAt,
+    writable: { insert: ["email", "orgId", "name"], update: ["name"] },
+  })
+  .extend((base) => ({
+    ofOrg: (id: number) => base.scope(eq(users.orgId, id)),
+    active: () => base.scope(eq(users.status, "active")),
+  }));
+
+const active = people.ofOrg(42).active();
+const names = await active.pluck(users.name);
+const total = await active.aggregate({ select: { total: count() } });
+const byOrg = await people.groupBy({
+  by: [users.orgId],
+  select: { org: users.orgId, total: count() },
+});
+```
+
+- `scope(sql)` returns a new repository. Filters combine with AND and survive extensions and transaction binding. Scoped reads, updates and deletes target matching rows. Updates can move a row out of scope. Raw Drizzle access remains unrestricted. Enforce tenant authorization independently.
+- `withDeleted()` includes deleted rows. `onlyDeleted()` requires a deletion column. Insert, create, replicate and upsert operations reject an arbitrary filtered scope or a deleted-only view. Supply explicit creation attributes on the root repository.
+- `value(column, where?)` returns one value or null. `sole(where?)` throws on zero or multiple matches. `latest(column)` and `oldest(column)` use database ordering. `findByIdsOrThrow(ids)` requires every distinct ID. `doesntExist(where)` negates existence.
+- `softDeleteWhere(where)` and `restoreWhere(where)` return affected counts. `deleteById`, `forceDeleteById`, `deleteWhere`, `deleteByIds` and pruning physically delete data. As before, hard deletion can remove both live and deleted rows. Explicit scopes and deleted-only views still constrain it.
+
+### Writes and conflicts
+
+```ts
+const { row, created } = await people.findOrCreate(
+  { email: "alice@example.org" },
+  { name: "Alice", orgId: 42 },
+);
+await people.updateByIdOrThrow(row.id, { name: "Al" }, { expectedVersion: row.version });
+const stats = await people.batchInsert(rows, { onConflictDoNothing: true, countAffected: true });
+const changed = await people.upsert(rows, {
+  target: users.email,
+  updateColumns: ["name"],
+  updateMode: "provided",
+  skipUnchanged: true,
+  returning: false,
+});
+```
+
+| Operation                                      | Contract                                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `findOrCreate(match, values)`                  | Supply a complete unique constraint as a nonempty match with non-null values. Reads first, inserts with a conflict target, then reads back if another writer won. An invisible conflict or concurrent removal can yield a not-found error.                                                                                                          |
+| `firstOrCreate` / `updateOrCreate`             | Return the row. The former leaves existing rows untouched. The latter uses a conflict update, preserving omitted fields and the match keys. Supply disjoint objects that form a valid insert. Values must satisfy both insert and update policies. A hidden deleted row must be restored or addressed explicitly with `withDeleted()`.              |
+| `insertOrIgnore` / `replicate`                 | Return null on an ignored conflict, or copy an existing row with overrides. Replication drops the configured ID, managed lifecycle and version fields, generated columns and fields outside the insert policy. Supply any required replacement keys.                                                                                                |
+| `batchUpdate([{ id, set, expectedVersion? }])` | Executes ordered per-row writes in one transaction, including repeated IDs. A missing row or version conflict rolls back the entire batch.                                                                                                                                                                                                          |
+| `incrementById` / `decrementById` / `touch`    | Atomic arithmetic on a numeric column, or a timestamp update requiring `updatedAtColumn`.                                                                                                                                                                                                                                                           |
+| `batchInsert`                                  | `totalRows` counts input rows. Opt into `countAffected` for the driver-reported `affectedRows`.                                                                                                                                                                                                                                                     |
+| `upsert`                                       | By default, omitted properties still take their insert defaults. Use `updateMode: "provided"` for heterogeneous patches. Undefined is omitted and null is explicit. Keep conflict keys unique within each batch. `targetWhere` selects a partial index. `setWhere` and `skipUnchanged` can skip updates, so returned rows may be fewer than inputs. |
+
+Configure `writable.insert` and `writable.update` to reject unexpected fields on their respective write paths. The conflict set also respects the update whitelist. With `versionColumn`, use a separate non-null integer with a database default. Updates increment the version. An expected version adds an atomic predicate. Missing, invisible and stale rows all raise `DbOptimisticLockError` for checked writes. An unchecked write still proceeds. Raw queries bypass repository policies.
+
+### Relationship writes
+
+```ts
+import { createPgPivot } from "@voidmix/drizzle/pg/query";
+
+const roles = createPgPivot(pg.db, userRoles, {
+  ownerColumn: userRoles.userId,
+  relatedColumn: userRoles.roleId,
+});
+await roles.attach(userId, [1, 2]);
+const changes = await roles.sync(userId, [{ roleId: 1, label: "admin" }, 3]);
+```
+
+Use `createSqlitePivot(client, table, options)` from `/sqlite/query` for SQLite. Require a unique owner/related pair and consistent scalar IDs. Provide related IDs or objects keyed by the table's JS properties. Omit the owner from each object. Duplicate IDs use the last payload. Each operation reads the owner's links and applies changes transactionally. PG serializes cooperating operations with a transaction advisory lock. External writers need their own coordination.
+
+`sync` replaces the owner's set, so **an empty array removes all links for that owner**. `syncWithoutDetaching` preserves omitted links. `attach`, `detach` and `toggle` operate on specified IDs. Results contain `attached`, `detached` and `updated` arrays.
+
+### Pagination, traversal and pruning
+
+```ts
+const order = {
+  orderBy: [{ key: "updatedAt", column: users.updatedAt, direction: "desc" }],
+  tieBreaker: "id",
+  limit: 25,
+} as const;
+const first = await active.cursorPaginate({ ...order, after: null });
+if (first.nextCursor) {
+  const second = await active.cursorPaginate({ ...order, after: first.nextCursor });
+  if (second.prevCursor) {
+    const previous = await active.cursorPaginate({ ...order, before: second.prevCursor });
+  }
+}
+
+for await (const rows of active.iterate({ chunkSize: 500 })) {
+  await processRows(rows);
+}
+```
+
+Use one of `cursor`, `after` or `before`. Bidirectional mode validates payload structure, returns `prevCursor` and reports `hasMore` in the requested direction. Existing `cursor` calls can opt into `strict: true`. Set `tieBreaker: "id"` on the repository for an ascending ID fallback. Cursor keys must match the selected table and column. Keep ordering and filters stable.
+
+`lazyById` yields rows. `iterate` yields batches. `chunkById(size, visit)` and `eachById(visit, options?)` stop on false. Use a stable, unique, non-null ID. Walks issue multiple queries without a snapshot by default. SQLite uses synchronous iterators and callbacks.
+
+```ts
+import { definePruner } from "@voidmix/drizzle";
+
+const cleanup = definePruner(people.onlyDeleted(), {
+  where: () => gt(users.id, 0),
+  maxRows: 100,
+  chunkSize: 25,
+});
+const preview = await cleanup.preview();
+```
+
+`cleanup.run()` and `repo.prune({ where, maxRows, chunkSize })` permanently remove matches, rechecking the predicate when deleting. Use `dryRun: true` to preview without writes. Counts report matched and deleted rows. Batches can commit independently unless you supply an outer transaction.
+
+### Transactions and observation
+
+```ts
+await pg.transaction(
+  async (tx, ctx) => {
+    await people.withTx(tx).updateByIdOrThrow(userId, { name: "Alice" });
+    ctx.afterCommit(() => invalidateTags(cache, ["users"]));
+  },
+  { isolationLevel: "serializable", statementTimeoutMs: 5000, lockTimeoutMs: 500 },
+);
+```
+
+PG also accepts `accessMode` and `onRetry`. Only the successful attempt runs its deferred callbacks. SQLite's `client.transaction(ctx => ...)` accepts synchronous callbacks only. Released savepoints pass effects to the parent. Rolled-back effects are discarded. A callback failure raises an AggregateError after commit. Do not replay the write.
+
+Use `hooks` or an ordered `observers` array on a repository. `beforeInsert` returns a row. `afterInsert`, `afterUpdate`, `afterSoftDelete`, `afterRestore` and `afterDelete` receive the resulting row (the ID for a hard deletion) and a context. Register deferred work only inside a managed client transaction with a transaction-bound repository. Plain observer calls execute inline. These events cover explicit single-row methods and methods that call them, including per-row `batchUpdate`. Set-based writes, conflict helpers and raw Drizzle queries do not synthesize row events.
+
+- `createDbMonitor({ onOperation, onSlowOperation, onError, slowThresholdMs })` from the root measures explicit `monitor.measure("users.count", () => people.count())` calls. It emits timings and normalized error codes without SQL parameters.
+- `pgFindForUpdate(tx, { table, where, orderBy, limit, skipLocked: true })` locks selected rows within the supplied transaction. Use `noWait` separately. `pgJsonbSet` and `pgJsonbRemove` accept path arrays.
+- SQLite clients expose `stats()`, `checkpoint(mode)`, `optimize()` and `vacuum()`. Choose maintenance windows for blocking operations. `formatFtsMatchQuery` is also available from the driver-free SQLite query entry.
+- Both testing entries export `defineFactory(table, ({ sequence }) => row)`, `defineSeeder(fn)` and `assertRowCount(repo, expected)`. Factory states share a sequence starting at 1. Use `make`, `makeMany`, `state`, `create`, `createMany` and `seeder.run(db)`.
+
 ## Security & Performance Highlights
 
 - **Parameterized by default**: `pgJsonObject` / `sqliteJsonObject` bind keys as parameters (zero `sql.raw` interpolation); `pgCast` / `sqliteCast` validate type syntax & reject SQL clause keywords; `createSqliteClient` whitelists `PRAGMA` values at runtime.

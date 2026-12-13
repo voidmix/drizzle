@@ -1,19 +1,48 @@
-# Repository implementation plan
+# Drizzle Repository 实施计划与验收记录
 
-Keep the public ESM entrypoints and driver isolation. Queries remain explicit, with plain Drizzle rows, async PostgreSQL and synchronous SQLite. No schema generation, background workers or global model registry.
+保留 PG 异步和 SQLite 同步的使用方式，沿用现有 ESM 入口。应用直接使用 Drizzle 的关联查询、字段映射和原生 SQL。增强层集中处理反复出现的业务操作。使用方法见 [README](../README.md#repository-guide)。
 
-| Step | Deliverable                                                                                                            | Acceptance gate                                                                                              |
-| ---- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| 1    | Extract shared contracts, query planning, SQL expressions, repository lifecycle, SQLite configuration and transactions | Existing behavior, type tests and import graph remain green                                                  |
-| 2    | Immutable scopes, deleted views, bulk restore and delete, projections, cardinality checks, typed keys                  | Chaining and transaction rebinding preserve filters. Missing predicates fail before applying scopes          |
-| 3    | Writable fields, conflict-aware creation, selective upserts, version checks and transactional patches                  | Test duplicate keys, omitted fields, forbidden fields, stale versions and rollback                           |
-| 4    | Pivot attach, detach, toggle and exact or additive sync                                                                | Composite unique keys, per-owner isolation, atomic failure, explicit empty-set semantics                     |
-| 5    | ID traversal, bounded pruning and test factories                                                                       | Check early exit, updates during traversal, dry run, caps, deterministic states and fixtures                 |
-| 6    | Transaction callbacks, repository observers and diagnostics                                                            | Discard effects on rollback and retry. No transaction replay after commit. Keep SQLite callbacks synchronous |
-| 7    | Verify published artifacts and document migration                                                                      | Run lint, formatting, type checking, build, both database suites, integration and publint. Do not publish    |
+## 实施顺序
 
-Use native Drizzle relational filters, projections, aggregates and codecs. Keep raw database access explicit. A repository scope is a query convenience, not database authorization. Reject insertion through arbitrary SQL scopes because the correct creation attributes cannot be inferred. Require a unique constraint for conflict targets and pivot pairs.
+| 阶段 | 交付内容                                                             | 关键验收                                                             | 状态 |
+| ---- | -------------------------------------------------------------------- | -------------------------------------------------------------------- | ---- |
+| 1    | 拆分内部类型、查询计划、SQL 表达式、SQLite 事务与 PRAGMA 配置        | 保留原有入口、依赖隔离、类型和测试                                   | 完成 |
+| 2    | Scope、回收站视图、投影、单行约束、批量软删除与恢复                  | 扩展和事务重绑定保留过滤条件，缺失写条件时拒绝执行                   | 完成 |
+| 3    | 写入白名单、按唯一键查找或创建、选择性 Upsert、批量更新、乐观锁      | 两个 PG 客户端创建相同记录只新增一次，过期版本拒写，批量更新失败回滚 | 完成 |
+| 4    | 多对多关系添加、删除、切换、同步、更新关联属性                       | 按 owner 隔离，验证重复键、空集合与事务回滚                          | 完成 |
+| 5    | ID 分批读取、分页前后翻页、清理预览、测试数据工厂                    | 验证遍历中更新、提前退出、分批上限、相同排序值及字段默认值           | 完成 |
+| 6    | 单行事件、提交后回调、重试通知、事务隔离级别和超时配置               | 失败尝试丢弃回调，内层回滚不影响外层，提交后的失败不重试写入         | 完成 |
+| 7    | 拆分 Repository 组装、读写、删除和遍历模块，补充聚合、复制、原子计数 | 两种数据库使用相同的行为测试，验证 returning 重载与声明产物          | 完成 |
+| 8    | 操作耗时监控、PG 行锁与 JSONB 写入、SQLite 维护                      | 真 PG 双连接跳过锁定行，JSONB 保持嵌套结构，SQLite 检查点参数校验    | 完成 |
+| 9    | 兼容性说明、使用文档与发布前验证                                     | 执行 `bun run check` 和 `git diff --check`，保留本地提交             | 完成 |
 
-## Subsequent independent work
+## 设计边界
 
-Evaluate additional database-specific work separately with real driver benchmarks and compatibility tests. Candidates include COPY, notifications, search, replica routing, backup restoration and OpenTelemetry integrations. Changes to default delete behavior, cursor formats or return shapes require a separate compatibility decision.
+- `src/internal` 共享生命周期、参数验证、写入策略、分块和游标计算。具体的 SQL 执行和同步、异步边界由对应方言负责。
+- Scope 是查询过滤工具。原生 Drizzle 操作仍然独立。需要写入新行时显式提供字段，任意 SQL 范围内创建记录会被拒绝。
+- `deleteById` 保留物理删除语义。软删除后使用 `restoreById` 或 `restoreWhere` 恢复。清理调用先预览，按需要设置上限和外层事务。
+- `batchUpdate` 采用事务内顺序写入，支持每行不同版本和字段。大规模导入可使用分块 Upsert。查询耗时通过显式调用采集，库不会安装全局拦截器。
+- 字段白名单由 TypeScript 和运行时共同约束。类型工具继续使用开发依赖 `type-fest`，声明文件内联所需类型。运行时不增加依赖。
+
+## 升级与回归
+
+1. 对照 [编译期测试](../tests/types.ts) 检查列所属表、ID 类型、游标字段名和白名单。以前靠同名匹配的其他表字段需要改成原表引用。
+2. 确认唯一键、关联表的联合唯一约束、非空版本列及默认值。库不会自动修改用户表。保留旧 Upsert 默认行为，部分写入显式选择 `updateMode: "provided"`。
+3. 使用 [共享契约测试](../integration/repository.test.mjs) 验证 PGlite 与内存 SQLite，用 [真实 PostgreSQL 回归](../integration/regressions.test.mjs) 检查事务、并发和驱动行为。
+4. 使用 [产物测试](../tests/exports.test.ts) 检查驱动隔离和声明依赖。发布前按项目 CI 检查 Node 22 和 24。此次实施不改版本号、不发布 npm 包。
+
+## 后续独立评估项
+
+| 项目                        | 前置工作与准入条件                                                                             |
+| --------------------------- | ---------------------------------------------------------------------------------------------- |
+| 高吞吐差异更新与 COPY       | 在真实连接上测量不同列数、批量和往返延迟。确认部分失败、返回顺序与现有事务语义兼容后再替换实现 |
+| PG 通知、全文检索与只读副本 | 为断线恢复、索引迁移、读后写一致性分别定义契约，保持驱动可选                                   |
+| SQLite 备份恢复与长期维护   | 在临时副本验证恢复完整性、目标覆盖策略和文件锁行为，禁止默认覆盖现有数据库                     |
+| 自动追踪与 OpenTelemetry    | 验证驱动兼容性、日志脱敏和调用开销，通过可选适配器接入                                         |
+| API 稳定版                  | 整理兼容性矩阵、性能基线、升级指南，单独安排版本发布                                           |
+
+## 本次本地验收
+
+- Node 22.23.3 与 Bun 1.4.5 下运行 `bun run check`，44 项 Bun 测试和 38 项 Node 集成测试通过，静态检查、构建和 publint 通过。
+- Node 24.24.0 复跑全部 38 项集成测试，无失败、无跳过。包含临时 PostgreSQL、PGlite、SQLite 及 [消费者类型编译](../integration/declarations.test.mjs)。
+- 产物检查覆盖公开子路径、开发依赖隔离及受保护字段的负向用例。未在这次验证中进行吞吐量基准测试。
