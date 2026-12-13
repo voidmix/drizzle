@@ -9,6 +9,7 @@ import type {
 import type { Simplify } from "type-fest";
 import type { CursorPage, OffsetPage } from "../core/pagination.js";
 import type { KeysetColumnSpec } from "../sql/cursor.js";
+import type { WalkOptions, PruneOptions } from "./iteration.js";
 export type TableColumn<T extends Table> = T["_"]["columns"][keyof T["_"]["columns"]];
 export type TableKey<T extends Table> = keyof T["_"]["columns"] & string;
 export type CursorSpec<T extends Table> = KeysetColumnSpec<TableKey<T>>;
@@ -105,6 +106,29 @@ export interface DialectRepositoryMethods<
   Create = Allowed<InferInsertModel<TTable>, W["insert"]>,
   Patch = Partial<Allowed<InferInsertModel<TTable>, W["update"]>>,
 > {
+  iterate(
+    options?: WalkOptions,
+  ): TMode extends "async"
+    ? AsyncGenerator<InferSelectModel<TTable>[]>
+    : Generator<InferSelectModel<TTable>[]>;
+  lazyById(
+    options?: WalkOptions,
+  ): TMode extends "async"
+    ? AsyncGenerator<InferSelectModel<TTable>>
+    : Generator<InferSelectModel<TTable>>;
+  chunkById(
+    size: number,
+    visit: (
+      rows: InferSelectModel<TTable>[],
+    ) => TMode extends "async" ? void | boolean | Promise<void | boolean> : undefined | boolean,
+  ): MaybePromise<number, TMode>;
+  eachById(
+    visit: (
+      row: InferSelectModel<TTable>,
+    ) => TMode extends "async" ? void | boolean | Promise<void | boolean> : undefined | boolean,
+    options?: WalkOptions,
+  ): MaybePromise<number, TMode>;
+  prune(options: PruneOptions): MaybePromise<{ matched: number; deleted: number }, TMode>;
   scope(where: SQL): this;
   withDeleted(): this;
   onlyDeleted(): this;

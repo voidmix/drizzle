@@ -241,6 +241,7 @@ export function createRepoHelpers<TTable extends Table>(
   });
 
   return {
+    idKey,
     policy,
     applySoftDeleteFilter,
     stampInsert,

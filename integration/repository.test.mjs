@@ -5,7 +5,7 @@ import * as pg from "drizzle-orm/pg-core";
 import * as sq from "drizzle-orm/sqlite-core";
 import { createPgRepository, createPgPivot } from "../dist/pg/query.js";
 import { createSqlitePivot } from "../dist/sqlite/query.js";
-import { createTestPg } from "../dist/testing/pg.js";
+import { defineFactory, createTestPg } from "../dist/testing/pg.js";
 import { createTestSqlite } from "../dist/testing/sqlite.js";
 
 for (const isPg of [false, true]) {
@@ -177,5 +177,31 @@ for (const isPg of [false, true]) {
     await assert.rejects(async () => pivot.sync(1, [-1]));
     assert.deepEqual((await pivot.sync(1, [])).detached.sort(), [1, 2]);
     assert.deepEqual((await pivot.detach(2, [2])).detached, [2]);
+  });
+
+  contract("stable chunking, pruning caps and factory states", async (repo) => {
+    const factory = defineFactory(users, ({ sequence }) => ({
+      id: sequence + 10,
+      org: 4,
+      email: "x" + sequence,
+    }));
+    const state = factory.state({ note: "admin" });
+    assert.equal(state.make().note, "admin");
+    assert.equal((await factory.create(repo)).id, 12);
+    assert.equal((await factory.createMany(repo, 4)).totalRows, 4);
+    const scoped = repo.scope(eq(users.org, 4));
+    const seen = [];
+    for await (const row of scoped.lazyById({ chunkSize: 2 })) {
+      seen.push(row.id);
+      await repo.updateById(row.id, { org: 5 });
+    }
+    assert.deepEqual(seen, [12, 13, 14, 15, 16]);
+    assert.equal(await repo.eachById(() => false), 1);
+    assert.equal(await repo.chunkById(2, () => false), 2);
+    const pruneOpts = { where: eq(users.org, 5), maxRows: 3, chunkSize: 2 };
+    assert.deepEqual(await repo.prune({ ...pruneOpts, dryRun: true }), { matched: 3, deleted: 0 });
+    await assert.rejects(async () => repo.prune({}), /where/);
+    assert.deepEqual(await repo.prune(pruneOpts), { matched: 3, deleted: 3 });
+    assert.equal(await repo.count(), 5);
   });
 }
