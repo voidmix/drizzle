@@ -34,5 +34,5 @@ export interface RepoContext<T extends PgTable, C extends IndexColumn & PgColumn
   table: T;
   options: PgRepositoryOptions<T, C>;
   h: ReturnType<typeof createRepoHelpers<T>>;
-  readonly repo: PgRepository<T, C["_"]["data"]>;
+  readonly repo: () => PgRepository<T, C["_"]["data"]>;
 }

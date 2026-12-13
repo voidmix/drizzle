@@ -39,15 +39,13 @@ export function createPgRepository<
       options,
       h,
       executor,
-      get repo() {
-        return base;
-      },
+      repo: () => base,
     };
     const base: PgRepository<TTable, TId> = {
+      ...readMethods(ctx),
       db: executor,
       table,
       ...walkMethods(ctx),
-      ...readMethods(ctx),
       ...writeMethods(ctx),
       ...deleteMethods(ctx),
       withTx(tx: PgExecutor) {

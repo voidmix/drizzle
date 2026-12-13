@@ -43,11 +43,11 @@ export function readMethods<TTable extends PgTable, C extends IndexColumn & PgCo
   return {
     async latest(column, where) {
       resolveTableColumnKey(table, column);
-      return (await ctx.repo.findMany({ where, orderBy: desc(column), limit: 1 }))[0] ?? null;
+      return (await ctx.repo().findMany({ where, orderBy: desc(column), limit: 1 }))[0] ?? null;
     },
     async oldest(column, where) {
       resolveTableColumnKey(table, column);
-      return (await ctx.repo.findMany({ where, orderBy: asc(column), limit: 1 }))[0] ?? null;
+      return (await ctx.repo().findMany({ where, orderBy: asc(column), limit: 1 }))[0] ?? null;
     },
     async aggregate({ select, where }) {
       const rows = await executor
@@ -66,14 +66,14 @@ export function readMethods<TTable extends PgTable, C extends IndexColumn & PgCo
         .groupBy(...by)) as Projection<typeof select>[];
     },
     async sole(where) {
-      return soleRow(await ctx.repo.findMany({ where, limit: 2 }));
+      return soleRow(await ctx.repo().findMany({ where, limit: 2 }));
     },
     async findByIdsOrThrow(ids, opts) {
-      const rows = await ctx.repo.findByIds(ids, opts);
+      const rows = await ctx.repo().findByIds(ids, opts);
       return requireFound(rows.length === new Set(ids).size ? rows : null, "Missing records");
     },
     async doesntExist(where) {
-      return !(await ctx.repo.exists(where));
+      return !(await ctx.repo().exists(where));
     },
     async pluck(column, where) {
       resolveTableColumnKey(table, column);
@@ -93,11 +93,11 @@ export function readMethods<TTable extends PgTable, C extends IndexColumn & PgCo
       return rows[0]?.value ?? null;
     },
     findById(id, readOpts) {
-      return ctx.repo.findOne(eq(options.idColumn, id), readOpts);
+      return ctx.repo().findOne(eq(options.idColumn, id), readOpts);
     },
     async findByIdOrThrow(id, readOpts) {
       return requireFound(
-        await ctx.repo.findById(id, readOpts),
+        await ctx.repo().findById(id, readOpts),
         readOpts?.message ?? `Record not found for id "${String(id)}"`,
       );
     },
@@ -114,7 +114,7 @@ export function readMethods<TTable extends PgTable, C extends IndexColumn & PgCo
     },
     async findOneOrThrow(where, readOpts) {
       return requireFound(
-        await ctx.repo.findOne(where, readOpts),
+        await ctx.repo().findOne(where, readOpts),
         readOpts?.message ?? "Record not found",
       );
     },
@@ -129,6 +129,6 @@ export function readMethods<TTable extends PgTable, C extends IndexColumn & PgCo
       pgCountRows(executor, table, h.applySoftDeleteFilter(where, readOpts?.includeDeleted)),
     exists: (where, readOpts) =>
       pgExistsRow(executor, table, h.applySoftDeleteFilter(where, readOpts?.includeDeleted)!),
-    existsById: (id, readOpts) => ctx.repo.exists(eq(options.idColumn, id), readOpts),
+    existsById: (id, readOpts) => ctx.repo().exists(eq(options.idColumn, id), readOpts),
   };
 }

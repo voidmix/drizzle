@@ -57,9 +57,10 @@ export function prepareIdChunks<TId>(
 }
 
 export function prepareCursorQuery(options: WindowOptions & { table: Table }) {
+  const columns = getTableColumns(options.table);
   const keys = new Set<string>();
   for (const { key, column } of options.orderBy) {
-    if (keys.has(key) || resolveTableColumnKey(options.table, column) !== key)
+    if (keys.has(key) || !Object.hasOwn(columns, key) || columns[key] !== column)
       throw new TypeError("Invalid or duplicate cursor key: " + key);
     keys.add(key);
   }
@@ -80,7 +81,7 @@ export function prepareUpsertPlan<TTable extends Table, TRow extends object>(
   table: TTable,
   rows: readonly TRow[],
   options: {
-    excludeFromUpdate?: readonly PropertyKey[] | undefined;
+    excludeFromUpdate?: readonly (keyof TTable["_"]["columns"])[] | undefined;
     updateColumns?: readonly PropertyKey[] | undefined;
     updateMode?: "all" | "provided" | undefined;
     chunkSize?: number | undefined;
@@ -91,6 +92,23 @@ export function prepareUpsertPlan<TTable extends Table, TRow extends object>(
   },
   maxBindParams: number,
 ) {
+  // Ordinary upserts need one conflict assignment per writable column, regardless of row shape.
+  if (
+    options.updateMode !== "provided" &&
+    !options.updateColumns &&
+    !options.versionColumn &&
+    !options.skipUnchanged
+  ) {
+    const setColumns = conflictUpdateColumns(table, options.excludeFromUpdate ?? []);
+    return [
+      {
+        chunks: prepareBatchChunks(table, rows, options.chunkSize, maxBindParams),
+        setColumns,
+        hasUpdateColumns: Object.keys(setColumns).length > 0,
+        setWhere: options.setWhere,
+      },
+    ];
+  }
   const columns = getTableColumns(table) as Record<string, Column>;
   const whitelist = options.updateColumns && new Set(options.updateColumns);
   for (const key of whitelist ?? [])

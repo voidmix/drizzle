@@ -98,7 +98,7 @@ export function createRepoHelpers<TTable extends Table>(
     where: SQL | undefined,
     includeDeleted?: boolean,
   ): SQL | undefined => {
-    where = whereAll(view.filter, where);
+    if (view.filter) where = whereAll(view.filter, where);
     if (!options.deletedAtColumn) return where;
     if (view.deleted === "only") return whereAll(where, isNotNull(options.deletedAtColumn));
     if (view.deleted === "all" || includeDeleted) return where;
@@ -120,7 +120,7 @@ export function createRepoHelpers<TTable extends Table>(
 
   const stampInsertRows = <TRow>(rows: readonly TRow[]): readonly TRow[] => {
     assertInsertable();
-    return options.writable || createdAtKey || updatedAtKey
+    return options.writable?.insert || createdAtKey || updatedAtKey
       ? rows.map((row) => stampInsert(row as Record<string, unknown>) as TRow)
       : rows;
   };

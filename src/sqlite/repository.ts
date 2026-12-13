@@ -43,16 +43,14 @@ export function createSqliteRepository<
       options,
       h,
       client,
-      get repo() {
-        return base;
-      },
+      repo: () => base,
     };
     const base: SqliteRepository<TTable, TId> = {
+      ...readMethods(ctx),
       client,
       db: client.db,
       table,
       ...walkMethods(ctx),
-      ...readMethods(ctx),
       ...writeMethods(ctx),
       ...deleteMethods(ctx),
       inTransaction<T>(fn: (repo: typeof this) => SyncResult<T>): T {

@@ -43,11 +43,11 @@ export function readMethods<TTable extends SQLiteTable, C extends IndexColumn & 
   return {
     latest(column, where) {
       resolveTableColumnKey(table, column);
-      return ctx.repo.findMany({ where, orderBy: desc(column), limit: 1 })[0] ?? null;
+      return ctx.repo().findMany({ where, orderBy: desc(column), limit: 1 })[0] ?? null;
     },
     oldest(column, where) {
       resolveTableColumnKey(table, column);
-      return ctx.repo.findMany({ where, orderBy: asc(column), limit: 1 })[0] ?? null;
+      return ctx.repo().findMany({ where, orderBy: asc(column), limit: 1 })[0] ?? null;
     },
     aggregate({ select, where }) {
       const rows = client.db
@@ -68,14 +68,14 @@ export function readMethods<TTable extends SQLiteTable, C extends IndexColumn & 
         .all() as Projection<typeof select>[];
     },
     sole(where) {
-      return soleRow(ctx.repo.findMany({ where, limit: 2 }));
+      return soleRow(ctx.repo().findMany({ where, limit: 2 }));
     },
     findByIdsOrThrow(ids, opts) {
-      const rows = ctx.repo.findByIds(ids, opts);
+      const rows = ctx.repo().findByIds(ids, opts);
       return requireFound(rows.length === new Set(ids).size ? rows : null, "Missing records");
     },
     doesntExist(where) {
-      return !ctx.repo.exists(where);
+      return !ctx.repo().exists(where);
     },
     pluck(column, where) {
       resolveTableColumnKey(table, column);
@@ -97,11 +97,11 @@ export function readMethods<TTable extends SQLiteTable, C extends IndexColumn & 
       return rows[0]?.value ?? null;
     },
     findById(id, readOpts) {
-      return ctx.repo.findOne(eq(options.idColumn, id), readOpts);
+      return ctx.repo().findOne(eq(options.idColumn, id), readOpts);
     },
     findByIdOrThrow(id, readOpts) {
       return requireFound(
-        ctx.repo.findById(id, readOpts),
+        ctx.repo().findById(id, readOpts),
         readOpts?.message ?? `Record not found for id "${String(id)}"`,
       );
     },
@@ -118,7 +118,7 @@ export function readMethods<TTable extends SQLiteTable, C extends IndexColumn & 
       return rows[0] ?? null;
     },
     findOneOrThrow: (where, readOpts) =>
-      requireFound(ctx.repo.findOne(where, readOpts), readOpts?.message ?? "Record not found"),
+      requireFound(ctx.repo().findOne(where, readOpts), readOpts?.message ?? "Record not found"),
     findMany: (queryOpts = {}) => sqliteFindMany(client.db, h.buildFindManyOpts(queryOpts)),
     paginate(pageOpts) {
       const { page, pageSize, queryOpts } = h.buildPaginateOpts(pageOpts);
@@ -130,6 +130,6 @@ export function readMethods<TTable extends SQLiteTable, C extends IndexColumn & 
       sqliteCountRows(client.db, table, h.applySoftDeleteFilter(where, readOpts?.includeDeleted)),
     exists: (where, readOpts) =>
       sqliteExistsRow(client.db, table, h.applySoftDeleteFilter(where, readOpts?.includeDeleted)!),
-    existsById: (id, readOpts) => ctx.repo.exists(eq(options.idColumn, id), readOpts),
+    existsById: (id, readOpts) => ctx.repo().exists(eq(options.idColumn, id), readOpts),
   };
 }

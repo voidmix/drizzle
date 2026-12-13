@@ -8,7 +8,6 @@ export function writePolicy<T extends Table>(
   options: DialectRepositoryOptions<T, Column, Column>,
 ) {
   const columns = getTableColumns(table) as Record<string, Column>;
-  const keys = Object.keys(columns);
   const version = options.versionColumn;
   if (
     version &&
@@ -30,17 +29,11 @@ export function writePolicy<T extends Table>(
         throw new TypeError("Unknown writable field: " + String(key));
     return set;
   };
-  const skipCopy = new Set<Column | undefined>([
-    options.idColumn,
-    options.createdAtColumn,
-    options.updatedAtColumn,
-    options.deletedAtColumn,
-    version,
-  ]);
   const insert = allowed(options.writable?.insert);
   const update = allowed(options.writable?.update);
   const validate = (row: object, mode: "insert" | "update") => {
     const set = mode === "insert" ? insert : update;
+    if (!set && (mode === "insert" || !version)) return;
     for (const key of Object.keys(row)) {
       if ((set && !set.has(key)) || (mode === "update" && key === versionKey))
         throw new TypeError("Field is not writable on " + mode + ": " + key);
@@ -70,6 +63,13 @@ export function writePolicy<T extends Table>(
   const bump = version && versionKey ? { [versionKey]: increment(version) } : {};
   return {
     copy(row: object, overrides: object) {
+      const skipCopy = new Set<Column | undefined>([
+        options.idColumn,
+        options.createdAtColumn,
+        options.updatedAtColumn,
+        options.deletedAtColumn,
+        version,
+      ]);
       const entries = Object.entries(row).filter(([key]) => {
         const col = columns[key]!;
         return (
@@ -85,6 +85,6 @@ export function writePolicy<T extends Table>(
     lookup,
     condition,
     bump,
-    excluded: keys.filter((k) => update && !update.has(k)),
+    excluded: update ? Object.keys(columns).filter((k) => !update.has(k)) : [],
   };
 }

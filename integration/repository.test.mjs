@@ -28,9 +28,9 @@ for (const isPg of [false, true]) {
     { id: 2, org: 2, email: "b" },
     { id: 3, org: 1, email: "c" },
   ];
-  function contract(label, fn) {
+  function contract(label, fn, logger) {
     test((isPg ? "PG " : "SQLite ") + label, async (t) => {
-      const client = await (isPg ? createTestPg : createTestSqlite)({ ddl });
+      const client = await (isPg ? createTestPg : createTestSqlite)({ ddl, logger });
       t.after(() => client.close());
       const make = (extra = {}) =>
         isPg
@@ -205,6 +205,51 @@ for (const isPg of [false, true]) {
     assert.deepEqual(await repo.prune(pruneOpts), { matched: 3, deleted: 3 });
     assert.equal(await repo.count(), 5);
   });
+
+  const queries = [];
+  contract(
+    "indexed composite cursors keep one query per page across ties",
+    async (repo, make, client) => {
+      const indexSql = "create index people_order on people(org, id)";
+      if (isPg) await client.exec(indexSql);
+      else client.raw.exec(indexSql);
+      for (const [orgDir, idDir, expected] of [
+        ["asc", "asc", [1, 3, 2]],
+        ["desc", "desc", [2, 3, 1]],
+        ["desc", "asc", [2, 1, 3]],
+        ["asc", "desc", [3, 1, 2]],
+      ]) {
+        const orderBy = [
+          { key: "org", column: users.org, direction: orgDir },
+          { key: "id", column: users.id, direction: idDir },
+        ];
+        let after = null;
+        for (const id of expected) {
+          queries.length = 0;
+          const page = await repo.cursorPaginate({ orderBy, after, limit: 1 });
+          assert.equal(page.items[0].id, id);
+          assert.equal(queries.length, 1);
+          if (after && orgDir === idDir) {
+            const { query, params } = queries[0];
+            assert.doesNotMatch(query, /\bor\b/i);
+            if (!isPg) {
+              const plan = client.raw.prepare("explain query plan " + query).all(...params);
+              assert.ok(
+                plan.some(({ detail }) => /SEARCH people USING INDEX people_order/i.test(detail)),
+              );
+            }
+          }
+          after = page.nextCursor;
+        }
+        assert.equal(after, null);
+      }
+    },
+    {
+      logQuery(query, params) {
+        queries.push({ query, params });
+      },
+    },
+  );
 
   contract("bidirectional keysets, aggregates and arithmetic", async (repo) => {
     const order = {

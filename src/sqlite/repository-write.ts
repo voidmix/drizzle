@@ -66,7 +66,7 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
     incrementById(id, column, by = 1) {
       const key = resolveTableColumnKey(table, column);
       if (!Number.isFinite(by)) throw new TypeError("Invalid increment");
-      const rows = ctx.repo.updateMany({
+      const rows = ctx.repo().updateMany({
         where: eq(options.idColumn, id),
         set: { [key]: increment(column, by) } as RepositoryUpdateOptions<
           TTable,
@@ -76,14 +76,14 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
       });
       return rows[0] ?? null;
     },
-    decrementById: (id, column, by = 1) => ctx.repo.incrementById(id, column, -by),
+    decrementById: (id, column, by = 1) => ctx.repo().incrementById(id, column, -by),
     touch(id) {
       if (!options.updatedAtColumn) throw new TypeError("touch requires updatedAtColumn");
-      return ctx.repo.updateById(id, {});
+      return ctx.repo().updateById(id, {});
     },
     replicate(id, overrides) {
-      const current = ctx.repo.findByIdOrThrow(id);
-      return ctx.repo.insert(h.policy.copy(current, overrides) as TInsert);
+      const current = ctx.repo().findByIdOrThrow(id);
+      return ctx.repo().insert(h.policy.copy(current, overrides) as TInsert);
     },
     insertOrIgnore(row) {
       const rows = client.db
@@ -98,7 +98,7 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
       const { row, target } = h.policy.lookup(match, values);
       const stamped = h.stampInsert(row);
       const where = h.conflictWhere(row as TInsert, target);
-      const existing = ctx.repo.findOne(where);
+      const existing = ctx.repo().findOne(where);
       if (existing) return { row: existing, created: false };
       const rows = client.db
         .insert(table)
@@ -107,25 +107,25 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
         .returning()
         .all() as unknown as TSelect[];
       if (rows[0]) return { row: rows[0], created: true };
-      return { row: ctx.repo.findOneOrThrow(where), created: false };
+      return { row: ctx.repo().findOneOrThrow(where), created: false };
     },
     firstOrCreate(match, values) {
-      return ctx.repo.findOrCreate(match, values).row;
+      return ctx.repo().findOrCreate(match, values).row;
     },
     updateOrCreate(match, values) {
       const { row, target } = h.policy.lookup(match, values);
       h.policy.validate(values, "update");
-      const rows = ctx.repo.upsert([row as TInsert], {
+      const rows = ctx.repo().upsert([row as TInsert], {
         target: target as IndexColumn[],
         updateMode: "provided",
         setWhere: h.applySoftDeleteFilter(undefined),
         excludeFromUpdate: Object.keys(match),
       });
-      return rows[0] ?? ctx.repo.findOneOrThrow(h.conflictWhere(row as TInsert, target));
+      return rows[0] ?? ctx.repo().findOneOrThrow(h.conflictWhere(row as TInsert, target));
     },
     batchUpdate(items) {
       return client.transaction(() => {
-        const bound = ctx.repo;
+        const bound = ctx.repo();
         const result: TSelect[] = [];
         for (const { id, set, expectedVersion } of items)
           result.push(bound.updateByIdOrThrow(id, set, { expectedVersion }));
@@ -149,12 +149,12 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
       sqliteBatchInsert(client, table, h.stampInsertRows(rows), batchOpts),
     upsert: upsert as Methods["upsert"],
     upsertOne: (row, upsertOpts = {}) =>
-      ctx.repo.upsert([row], { ...upsertOpts, returning: true })[0] ??
-      ctx.repo.findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true }),
+      ctx.repo().upsert([row], { ...upsertOpts, returning: true })[0] ??
+      ctx.repo().findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true }),
     updateById(id, patch, readOpts) {
       const predicate = h.policy.condition(eq(options.idColumn, id), readOpts?.expectedVersion);
       const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
-      if (Object.keys(stamped).length === 0) return ctx.repo.findById(id, readOpts);
+      if (Object.keys(stamped).length === 0) return ctx.repo().findById(id, readOpts);
       const condition = h.applySoftDeleteFilter(predicate, readOpts?.includeDeleted);
       const rows = client.db
         .update(table)
@@ -171,7 +171,7 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
     },
     updateByIdOrThrow: (id, patch, readOpts) =>
       requireFound(
-        ctx.repo.updateById(id, patch, readOpts),
+        ctx.repo().updateById(id, patch, readOpts),
         readOpts?.message ?? `Record not found for id "${String(id)}"`,
       ),
     updateMany: updateMany as Methods["updateMany"],

@@ -39,5 +39,5 @@ export interface RepoContext<T extends SQLiteTable, C extends IndexColumn & SQLi
   table: T;
   options: SqliteRepositoryOptions<T, C>;
   h: ReturnType<typeof createRepoHelpers<T>>;
-  readonly repo: SqliteRepository<T, C["_"]["data"]>;
+  readonly repo: () => SqliteRepository<T, C["_"]["data"]>;
 }

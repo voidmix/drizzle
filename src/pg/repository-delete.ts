@@ -63,7 +63,7 @@ export function deleteMethods<TTable extends PgTable, C extends IndexColumn & Pg
     async deleteWhere(where) {
       return pgDeleteWhere(executor, table, h.deleteFilter(where));
     },
-    forceDeleteById: (id) => ctx.repo.deleteById(id),
+    forceDeleteById: (id) => ctx.repo().deleteById(id),
     softDeleteWhere: (where) => updateWhere(where, "softDelete"),
     restoreWhere: (where) => updateWhere(where, "restore"),
     softDeleteById: (id) => updateOne(id, "softDelete"),

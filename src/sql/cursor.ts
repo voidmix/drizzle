@@ -1,12 +1,15 @@
 import {
   and,
   asc,
+  bindIfParam,
   desc,
   eq,
   gt,
+  gte,
   isNull,
   isNotNull,
   lt,
+  lte,
   or,
   sql,
   type Column,
@@ -64,6 +67,27 @@ export function buildKeysetCursor(
     }
   }
 
+  // A row comparison lets a composite index seek directly to the cursor.
+  // NULL ordering and mixed directions need the lexicographic fallback below.
+  const first = specs[0]!;
+  if (
+    specs.length > 1 &&
+    specs.every(
+      ({ column, direction, key }) =>
+        column.notNull && direction === first.direction && cursorValues[key] !== null,
+    )
+  ) {
+    const columns = specs.map(({ column }) => column);
+    const params = specs.map(({ column, key }) =>
+      bindIfParam(coerceCursorValueForColumn(column, cursorValues[key]), column),
+    );
+    const op = first.direction === "desc" ? sql`<` : sql`>`;
+    return {
+      where: sql`(${sql.join(columns, sql`, `)}) ${op} (${sql.join(params, sql`, `)})`,
+      orderBy,
+    };
+  }
+
   const branches: SQL[] = [];
   const prefix: SQL[] = [];
   for (const { key, column, direction } of specs) {
@@ -83,7 +107,14 @@ export function buildKeysetCursor(
     prefix.push(value === null ? isNull(column) : eq(column, value));
   }
 
-  return { where: or(...branches) ?? sql`1 = 0`, orderBy };
+  const where = or(...branches) ?? sql`1 = 0`;
+  // Expose the leading index bound even when the remaining keys change direction.
+  if (branches.length > 1 && first.column.notNull && cursorValues[first.key] !== null) {
+    const value = coerceCursorValueForColumn(first.column, cursorValues[first.key]);
+    const bound = first.direction === "desc" ? lte : gte;
+    return { where: and(bound(first.column, value), where), orderBy };
+  }
+  return { where, orderBy };
 }
 
 /**

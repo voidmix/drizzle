@@ -13,17 +13,17 @@ export function walkMethods<TTable extends PgTable, C extends IndexColumn & PgCo
     async *iterate(opts = {}) {
       const plan = walkPlan(options.idColumn, h.idKey, opts);
       for (let query = plan.next(); query; query = plan.next()) {
-        const rows = await ctx.repo.findMany(query);
+        const rows = await ctx.repo().findMany(query);
         plan.advance(rows);
         if (rows.length) yield rows;
       }
     },
     async *lazyById(opts) {
-      for await (const rows of ctx.repo.iterate(opts)) yield* rows;
+      for await (const rows of ctx.repo().iterate(opts)) yield* rows;
     },
     async chunkById(chunkSize, visit) {
       let count = 0;
-      for await (const rows of ctx.repo.iterate({ chunkSize })) {
+      for await (const rows of ctx.repo().iterate({ chunkSize })) {
         count += rows.length;
         if ((await visit(rows)) === false) break;
       }
@@ -31,7 +31,7 @@ export function walkMethods<TTable extends PgTable, C extends IndexColumn & PgCo
     },
     async eachById(visit, opts) {
       let count = 0;
-      for await (const row of ctx.repo.lazyById(opts)) {
+      for await (const row of ctx.repo().lazyById(opts)) {
         count++;
         if ((await visit(row)) === false) break;
       }
@@ -40,7 +40,7 @@ export function walkMethods<TTable extends PgTable, C extends IndexColumn & PgCo
     async prune(opts) {
       const plan = pruneOptions(opts);
       const result = { matched: 0, deleted: 0 };
-      for await (const rows of ctx.repo.iterate(plan)) {
+      for await (const rows of ctx.repo().iterate(plan)) {
         result.matched += rows.length;
         if (!plan.dryRun)
           result.deleted += await pgDeleteByIds(

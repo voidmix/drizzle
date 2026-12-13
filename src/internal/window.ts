@@ -20,9 +20,9 @@ function validateDirection(options: WindowOptions) {
     throw new TypeError("Specify one of before, after or cursor");
 }
 export function cursorOrder(options: WindowOptions, idColumn: Column, idKey: string) {
-  const order = [...options.orderBy];
+  const order = options.orderBy;
   if (options.tieBreaker === "id" && !order.some((o) => o.column === idColumn))
-    order.push({ key: idKey, column: idColumn, direction: "asc" });
+    return [...order, { key: idKey, column: idColumn, direction: "asc" as const }];
   return order;
 }
 export function windowQuery(options: WindowOptions) {

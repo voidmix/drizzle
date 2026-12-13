@@ -60,21 +60,21 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
     async incrementById(id, column, by = 1) {
       const key = resolveTableColumnKey(table, column);
       if (!Number.isFinite(by)) throw new TypeError("Invalid increment");
-      const rows = await ctx.repo.updateMany({
+      const rows = await ctx.repo().updateMany({
         where: eq(options.idColumn, id),
         set: { [key]: increment(column, by) } as RepositoryUpdateOptions<TTable, PgColumn>["set"],
         returning: true,
       });
       return rows[0] ?? null;
     },
-    decrementById: (id, column, by = 1) => ctx.repo.incrementById(id, column, -by),
+    decrementById: (id, column, by = 1) => ctx.repo().incrementById(id, column, -by),
     async touch(id) {
       if (!options.updatedAtColumn) throw new TypeError("touch requires updatedAtColumn");
-      return ctx.repo.updateById(id, {});
+      return ctx.repo().updateById(id, {});
     },
     async replicate(id, overrides) {
-      const current = await ctx.repo.findByIdOrThrow(id);
-      return ctx.repo.insert(h.policy.copy(current, overrides) as TInsert);
+      const current = await ctx.repo().findByIdOrThrow(id);
+      return ctx.repo().insert(h.policy.copy(current, overrides) as TInsert);
     },
     async insertOrIgnore(row) {
       const rows = (await executor
@@ -88,7 +88,7 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
       const { row, target } = h.policy.lookup(match, values);
       const stamped = h.stampInsert(row);
       const where = h.conflictWhere(row as TInsert, target);
-      const existing = await ctx.repo.findOne(where);
+      const existing = await ctx.repo().findOne(where);
       if (existing) return { row: existing, created: false };
       const rows = (await executor
         .insert(table)
@@ -96,21 +96,21 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
         .onConflictDoNothing({ target: target as IndexColumn[] })
         .returning()) as unknown as TSelect[];
       if (rows[0]) return { row: rows[0], created: true };
-      return { row: await ctx.repo.findOneOrThrow(where), created: false };
+      return { row: await ctx.repo().findOneOrThrow(where), created: false };
     },
     async firstOrCreate(match, values) {
-      return (await ctx.repo.findOrCreate(match, values)).row;
+      return (await ctx.repo().findOrCreate(match, values)).row;
     },
     async updateOrCreate(match, values) {
       const { row, target } = h.policy.lookup(match, values);
       h.policy.validate(values, "update");
-      const rows = await ctx.repo.upsert([row as TInsert], {
+      const rows = await ctx.repo().upsert([row as TInsert], {
         target: target as IndexColumn[],
         updateMode: "provided",
         setWhere: h.applySoftDeleteFilter(undefined),
         excludeFromUpdate: Object.keys(match),
       });
-      return rows[0] ?? ctx.repo.findOneOrThrow(h.conflictWhere(row as TInsert, target));
+      return rows[0] ?? ctx.repo().findOneOrThrow(h.conflictWhere(row as TInsert, target));
     },
     batchUpdate(items) {
       const parent = activeEffects(executor);
@@ -118,7 +118,7 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
         .transaction(async (tx) => {
           const effects = beginEffects(tx);
           try {
-            const bound = ctx.repo.withTx(tx);
+            const bound = ctx.repo().withTx(tx);
             const result: TSelect[] = [];
             for (const { id, set, expectedVersion } of items)
               result.push(await bound.updateByIdOrThrow(id, set, { expectedVersion }));
@@ -149,16 +149,16 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
       pgBatchInsert(executor, table, h.stampInsertRows(rows), batchOpts),
     upsert: upsert as Methods["upsert"],
     async upsertOne(row, upsertOpts = {}) {
-      const rows = await ctx.repo.upsert([row], { ...upsertOpts, returning: true });
+      const rows = await ctx.repo().upsert([row], { ...upsertOpts, returning: true });
       return (
         rows[0] ??
-        ctx.repo.findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true })
+        ctx.repo().findOneOrThrow(h.conflictWhere(row, upsertOpts.target), { includeDeleted: true })
       );
     },
     async updateById(id, patch, readOpts) {
       const predicate = h.policy.condition(eq(options.idColumn, id), readOpts?.expectedVersion);
       const stamped = h.stampUpdatedAt(patch as Record<string, unknown>);
-      if (Object.keys(stamped).length === 0) return ctx.repo.findById(id, readOpts);
+      if (Object.keys(stamped).length === 0) return ctx.repo().findById(id, readOpts);
       const condition = h.applySoftDeleteFilter(predicate, readOpts?.includeDeleted);
       const rows = (await executor
         .update(table)
@@ -173,7 +173,7 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
     },
     async updateByIdOrThrow(id, patch, readOpts) {
       return requireFound(
-        await ctx.repo.updateById(id, patch, readOpts),
+        await ctx.repo().updateById(id, patch, readOpts),
         readOpts?.message ?? `Record not found for id "${String(id)}"`,
       );
     },

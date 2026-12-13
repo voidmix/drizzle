@@ -14,17 +14,17 @@ export function walkMethods<TTable extends SQLiteTable, C extends IndexColumn & 
     *iterate(opts = {}) {
       const plan = walkPlan(options.idColumn, h.idKey, opts);
       for (let query = plan.next(); query; query = plan.next()) {
-        const rows = ctx.repo.findMany(query);
+        const rows = ctx.repo().findMany(query);
         plan.advance(rows);
         if (rows.length) yield rows;
       }
     },
     *lazyById(opts) {
-      for (const rows of ctx.repo.iterate(opts)) yield* rows;
+      for (const rows of ctx.repo().iterate(opts)) yield* rows;
     },
     chunkById(chunkSize, visit) {
       let count = 0;
-      for (const rows of ctx.repo.iterate({ chunkSize })) {
+      for (const rows of ctx.repo().iterate({ chunkSize })) {
         count += rows.length;
         if (runSync(visit, rows) === false) break;
       }
@@ -32,7 +32,7 @@ export function walkMethods<TTable extends SQLiteTable, C extends IndexColumn & 
     },
     eachById(visit, opts) {
       let count = 0;
-      for (const row of ctx.repo.lazyById(opts)) {
+      for (const row of ctx.repo().lazyById(opts)) {
         count++;
         if (runSync(visit, row) === false) break;
       }
@@ -41,7 +41,7 @@ export function walkMethods<TTable extends SQLiteTable, C extends IndexColumn & 
     prune(opts) {
       const plan = pruneOptions(opts);
       const result = { matched: 0, deleted: 0 };
-      for (const rows of ctx.repo.iterate(plan)) {
+      for (const rows of ctx.repo().iterate(plan)) {
         result.matched += rows.length;
         if (!plan.dryRun)
           result.deleted += sqliteDeleteByIds(
