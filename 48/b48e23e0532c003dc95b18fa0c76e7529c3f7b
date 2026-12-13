@@ -1,0 +1,54 @@
+src/internal/lifecycle.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 1-215
+src/sqlite/repository.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 4,10-12
+src/sqlite/transaction.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 1-30
+src/pg/enhance.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 2
+src/internal/contracts.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 1-215
+src/pg/functions.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 4-16
+src/sqlite/client.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 13-14,20,168,209
+docs/repository-plan.md
+  s_fe5ef528d4d02d::t_442f3b7385a74d 5-13
+  s_fe5ef528d4d02d::t_b72cb7ceb7e99d 1-4,14-19
+src/internal/plans.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 1-103
+src/pg/queries.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 18-25,35
+src/sqlite/enhance.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 2
+src/sqlite/pragmas.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 1-44
+src/sql/cast.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 1-56
+src/sqlite/functions.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 3
+.oxlintrc.json
+  s_fe5ef528d4d02d::t_442f3b7385a74d 61
+src/internal/extensions.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 1-16
+src/pg/repository.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 4,10-12
+src/sqlite/queries.ts
+  s_fe5ef528d4d02d::t_442f3b7385a74d 16-23,33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "48b48e23e0532c003dc95b18fa0c76e7529c3f7b",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
