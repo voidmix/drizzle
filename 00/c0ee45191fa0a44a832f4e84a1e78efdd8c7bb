@@ -1,0 +1,26 @@
+integration/repository.test.mjs
+  s_fe5ef528d4d02d::t_f56465d0a7efd7 159-174
+src/internal/batch-update.ts
+  s_fe5ef528d4d02d::t_5ab2204a1df4d1 71-73,85-88,134-143
+  s_fe5ef528d4d02d::t_73ee751460797e 144,149,154,161,169,172,175
+integration/regressions.test.mjs
+  s_fe5ef528d4d02d::t_f56465d0a7efd7 137-142
+docs/reference/upgrading.md
+  s_fe5ef528d4d02d::t_f56465d0a7efd7 5-8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "00c0ee45191fa0a44a832f4e84a1e78efdd8c7bb",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
