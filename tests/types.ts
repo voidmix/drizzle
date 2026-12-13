@@ -2,7 +2,7 @@
 import { eq, sql } from "drizzle-orm";
 import { pgTable, integer, text } from "drizzle-orm/pg-core";
 import { sqliteTable, integer as int, text as sqliteText } from "drizzle-orm/sqlite-core";
-import { createPgRepository, type PgExecutor } from "../src/pg/query.js";
+import { createPgPivot, createPgRepository, type PgExecutor } from "../src/pg/query.js";
 import { enhanceSqlite, type SqliteClient } from "../src/sqlite/index.js";
 
 export function checkRepositoryTypes(pg: PgExecutor, client: SqliteClient) {
@@ -82,4 +82,16 @@ export function writeTypes(pg: PgExecutor, client: SqliteClient) {
   const r = client.repo(local, { idColumn: local.id, writable: { update: ["name"] } });
   // @ts-expect-error protected id
   r.updateById(1, { id: 2 });
+}
+
+export function pivotTypes(db: PgExecutor) {
+  const link = pgTable("link", {
+    owner: integer().notNull(),
+    target: integer().notNull(),
+    label: text(),
+  });
+  const pivot = createPgPivot(db, link, { ownerColumn: link.owner, relatedColumn: link.target });
+  // @ts-expect-error IDs are numeric
+  pivot.sync(1, ["2"]);
+  return pivot.sync(1, [{ target: 2, label: "ok" }]);
 }

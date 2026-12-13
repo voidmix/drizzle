@@ -3,7 +3,8 @@ import test from "node:test";
 import { eq, gt } from "drizzle-orm";
 import * as pg from "drizzle-orm/pg-core";
 import * as sq from "drizzle-orm/sqlite-core";
-import { createPgRepository } from "../dist/pg/query.js";
+import { createPgRepository, createPgPivot } from "../dist/pg/query.js";
+import { createSqlitePivot } from "../dist/sqlite/query.js";
 import { createTestPg } from "../dist/testing/pg.js";
 import { createTestSqlite } from "../dist/testing/sqlite.js";
 
@@ -147,5 +148,34 @@ for (const isPg of [false, true]) {
       (await r.upsertOne({ ...seed[0], note: "changed" }, { updateColumns: ["note"] })).version,
       3,
     );
+  });
+
+  contract("owner-bound pivot sync, metadata and rollback", async (repo, make, client) => {
+    const links = table("links", {
+      userId: integer("user_id").notNull(),
+      roleId: integer("role_id").notNull(),
+      label: text(),
+    });
+    const create =
+      "create table links(user_id integer not null,role_id integer not null check(role_id>0),label text,unique(user_id,role_id))";
+    if (isPg) await client.exec(create);
+    else client.raw.exec(create);
+    const pivot = (isPg ? createPgPivot : createSqlitePivot)(isPg ? client.db : client, links, {
+      ownerColumn: links.userId,
+      relatedColumn: links.roleId,
+    });
+    assert.deepEqual((await pivot.attach(1, [1, 2, 2])).attached, [1, 2]);
+    await pivot.attach(2, [2]);
+    assert.deepEqual(await pivot.sync(1, [{ roleId: 1, label: "admin" }, 3]), {
+      attached: [3],
+      detached: [2],
+      updated: [1],
+    });
+    assert.deepEqual((await pivot.syncWithoutDetaching(1, [2])).attached, [2]);
+    assert.deepEqual((await pivot.toggle(1, [3])).detached, [3]);
+    await assert.rejects(async () => pivot.sync(1, [{ roleId: 5, userId: 2 }]), /pivot/);
+    await assert.rejects(async () => pivot.sync(1, [-1]));
+    assert.deepEqual((await pivot.sync(1, [])).detached.sort(), [1, 2]);
+    assert.deepEqual((await pivot.detach(2, [2])).detached, [2]);
   });
 }
