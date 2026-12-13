@@ -35,3 +35,12 @@ export function defineFactory<T extends Table>(
 export function defineSeeder<Db, Result>(seed: (db: Db) => Result) {
   return { run: seed };
 }
+
+/** Verify a row count through the same repository view used by the application. */
+export async function assertRowCount(
+  repo: { count(): number | Promise<number> },
+  expected: number,
+) {
+  const actual = await repo.count();
+  if (actual !== expected) throw new Error("Expected " + expected + " rows, found " + actual);
+}

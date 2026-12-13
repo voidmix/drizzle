@@ -2,7 +2,12 @@
 import { eq, sql } from "drizzle-orm";
 import { pgTable, integer, text } from "drizzle-orm/pg-core";
 import { sqliteTable, integer as int, text as sqliteText } from "drizzle-orm/sqlite-core";
-import { createPgPivot, createPgRepository, type PgExecutor } from "../src/pg/query.js";
+import {
+  pgFindByIds,
+  createPgPivot,
+  createPgRepository,
+  type PgExecutor,
+} from "../src/pg/query.js";
 import { enhanceSqlite, type SqliteClient } from "../src/sqlite/index.js";
 
 export function checkRepositoryTypes(pg: PgExecutor, client: SqliteClient) {
@@ -73,6 +78,8 @@ export function writeTypes(pg: PgExecutor, client: SqliteClient) {
     writable: { insert: ["id", "name"], update: ["name"] },
   });
   repo.updateById(1, { name: "yes" });
+  // @ts-expect-error raw lookup must follow the ID type
+  pgFindByIds(pg, users, users.id, ["1"]);
   // @ts-expect-error protected field
   repo.updateById(1, { role: "no" });
   // @ts-expect-error protected bulk update field

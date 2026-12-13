@@ -3,9 +3,10 @@ import test from "node:test";
 import { count, eq, gt } from "drizzle-orm";
 import * as pg from "drizzle-orm/pg-core";
 import * as sq from "drizzle-orm/sqlite-core";
+import { definePruner } from "../dist/index.js";
 import { enhancePg, createPgRepository, createPgPivot } from "../dist/pg/query.js";
 import { enhanceSqlite, createSqlitePivot } from "../dist/sqlite/query.js";
-import { defineFactory, createTestPg } from "../dist/testing/pg.js";
+import { assertRowCount, defineSeeder, defineFactory, createTestPg } from "../dist/testing/pg.js";
 import { createTestSqlite } from "../dist/testing/sqlite.js";
 
 for (const isPg of [false, true]) {
@@ -256,5 +257,21 @@ for (const isPg of [false, true]) {
       (await facade.upsert(users, [{ ...seed[0], note: "new" }], { target: users.id }))[0].note,
       "new",
     );
+  });
+
+  contract("protected deleted conflicts, pruning helpers and seeding", async (repo, make) => {
+    const observer = make({ updatedAtColumn: users.note, now: () => "changed" });
+    assert.equal(await observer.upsert([seed[0]], { skipUnchanged: true, returning: false }), 0);
+    assert.equal((await observer.touch(1)).note, "changed");
+    await repo.softDeleteById(1);
+    await assert.rejects(async () => repo.updateOrCreate({ email: "a" }, { id: 8, org: 9 }), {
+      code: "NOT_FOUND",
+    });
+    assert.equal((await repo.onlyDeleted().findById(1)).org, 1);
+    const prune = definePruner(repo.onlyDeleted(), { where: () => eq(users.org, 1), maxRows: 1 });
+    assert.equal((await prune.preview()).deleted, 0);
+    assert.equal((await prune.run()).deleted, 1);
+    await defineSeeder((db) => db.insert(seed[0])).run(repo);
+    await assertRowCount(repo, 3);
   });
 }

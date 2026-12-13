@@ -85,6 +85,7 @@ export function prepareUpsertPlan<TTable extends Table, TRow extends object>(
     updateMode?: "all" | "provided" | undefined;
     chunkSize?: number | undefined;
     versionColumn?: Column | undefined;
+    updatedAtColumn?: Column | undefined;
     skipUnchanged?: boolean | undefined;
     setWhere?: SQL | undefined;
   },
@@ -128,8 +129,13 @@ export function prepareUpsertPlan<TTable extends Table, TRow extends object>(
         : expressions;
     const setColumns: Record<string, SQL> = Object.fromEntries(entries);
     if (version) setColumns[String(resolveTableColumnKey(table, version))] = increment(version);
+    const comparable = entries.filter(([key]) => columns[key] !== options.updatedAtColumn);
     const changed = options.skipUnchanged
-      ? whereAny(...entries.map(([key, expr]) => sql`${columns[key]} is distinct from ${expr}`))
+      ? comparable.length === 0
+        ? sql`1 = 0`
+        : whereAny(
+            ...comparable.map(([key, expr]) => sql`${columns[key]} is distinct from ${expr}`),
+          )
       : undefined;
     return {
       chunks: prepareBatchChunks(table, group, options.chunkSize, maxBindParams),

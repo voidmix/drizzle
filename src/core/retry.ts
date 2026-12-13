@@ -2,8 +2,9 @@ import type { Promisable } from "type-fest";
 import { isRetryableDbError } from "./errors.js";
 
 export interface DbRetryOptions {
-  /** Maximum attempts including the initial try (default: 3). */
+  /** Fires before sleeping for the next attempt. */
   onRetry?: (event: { attempt: number; delayMs: number; error: unknown }) => void;
+  /** Maximum attempts including the initial try (default: 3). */
   maxAttempts?: number | undefined;
   /** Initial backoff delay in milliseconds (default: 40). */
   baseDelayMs?: number | undefined;

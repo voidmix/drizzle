@@ -2,7 +2,6 @@ import {
   inArray,
   sql,
   type AnyRelations,
-  type Column,
   type InferInsertModel,
   type InferSelectModel,
   type SQL,
@@ -17,6 +16,7 @@ import type {
 } from "drizzle-orm/pg-core";
 import { encodeCursor, clampLimit, type CursorPage } from "../core/pagination.js";
 import {
+  type TableColumn,
   type DialectBatchInsertOptions,
   type DialectCursorPaginateOptions,
   type DialectFindManyOptions,
@@ -131,11 +131,11 @@ export async function pgFindManyAndCount<TTable extends PgTable>(
   return { items, total };
 }
 
-export async function pgFindByIds<TTable extends PgTable, TId>(
+export async function pgFindByIds<TTable extends PgTable, C extends TableColumn<TTable>>(
   db: PgExecutor,
   table: TTable,
-  idColumn: Column,
-  ids: readonly TId[],
+  idColumn: C,
+  ids: readonly NoInfer<C["_"]["data"]>[],
   options: { where?: SQL | undefined; chunkSize?: number | undefined } = {},
 ): Promise<InferSelectModel<TTable>[]> {
   if (ids.length === 0) return [];
@@ -328,17 +328,17 @@ export async function pgUpdateMany<TTable extends PgTable>(
     : extractAffectedRowCount(await query);
 }
 
-export async function pgDeleteByIds<TTable extends PgTable, TId>(
+export async function pgDeleteByIds<TTable extends PgTable, C extends TableColumn<TTable>>(
   db: PgExecutor,
   table: TTable,
-  idColumn: Column,
-  ids: readonly TId[],
+  idColumn: C,
+  ids: readonly NoInfer<C["_"]["data"]>[],
   options: { where?: SQL | undefined; chunkSize?: number | undefined } = {},
 ): Promise<number> {
   if (ids.length === 0) return 0;
   const chunks = prepareIdChunks(ids, options.chunkSize, PG_SAFE_BIND_PARAMS);
 
-  const deleteChunk = async (exec: PgExecutor, chunk: readonly TId[]) => {
+  const deleteChunk = async (exec: PgExecutor, chunk: readonly C["_"]["data"][]) => {
     const condition = whereAll(inArray(idColumn, chunk as never[]), options.where);
     return extractAffectedRowCount(await exec.delete(table).where(condition));
   };

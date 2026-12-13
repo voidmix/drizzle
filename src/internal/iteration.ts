@@ -49,3 +49,17 @@ export function walkPlan(column: Column, key: PropertyKey, options: WalkOptions)
     },
   };
 }
+
+/** Resolve dynamic conditions separately on each preview and actual execution. */
+export function definePruner<R>(
+  repo: { prune(options: PruneOptions): R },
+  options: Omit<PruneOptions, "where" | "dryRun"> & { where: SQL | (() => SQL) },
+) {
+  const run = (dryRun: boolean) =>
+    repo.prune({
+      ...options,
+      where: typeof options.where === "function" ? options.where() : options.where,
+      dryRun,
+    });
+  return { preview: () => run(true), run: () => run(false) };
+}

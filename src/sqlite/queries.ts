@@ -2,7 +2,6 @@ import {
   inArray,
   sql,
   type AnyRelations,
-  type Column,
   type InferInsertModel,
   type InferSelectModel,
   type SQL,
@@ -15,6 +14,7 @@ import type {
 } from "drizzle-orm/sqlite-core";
 import { clampLimit, type CursorPage } from "../core/pagination.js";
 import {
+  type TableColumn,
   type DialectBatchInsertOptions,
   type DialectCursorPaginateOptions,
   type DialectFindManyOptions,
@@ -130,11 +130,11 @@ export function sqliteFindManyAndCount<TTable extends SQLiteTable>(
   return { items, total };
 }
 
-export function sqliteFindByIds<TTable extends SQLiteTable, TId>(
+export function sqliteFindByIds<TTable extends SQLiteTable, C extends TableColumn<TTable>>(
   db: SqliteDatabaseHandle,
   table: TTable,
-  idColumn: Column,
-  ids: readonly TId[],
+  idColumn: C,
+  ids: readonly NoInfer<C["_"]["data"]>[],
   options: { where?: SQL | undefined; chunkSize?: number | undefined } = {},
 ): InferSelectModel<TTable>[] {
   if (ids.length === 0) return [];
@@ -311,17 +311,17 @@ export function sqliteUpdateMany<TTable extends SQLiteTable>(
     : extractAffectedRowCount(query.run());
 }
 
-export function sqliteDeleteByIds<TTable extends SQLiteTable, TId>(
+export function sqliteDeleteByIds<TTable extends SQLiteTable, C extends TableColumn<TTable>>(
   client: SqliteTransactionClient,
   table: TTable,
-  idColumn: Column,
-  ids: readonly TId[],
+  idColumn: C,
+  ids: readonly NoInfer<C["_"]["data"]>[],
   options: { where?: SQL | undefined; chunkSize?: number | undefined } = {},
 ): number {
   if (ids.length === 0) return 0;
   const chunks = prepareIdChunks(ids, options.chunkSize, SQLITE_SAFE_BIND_PARAMS);
 
-  const deleteChunk = (chunk: readonly TId[]) => {
+  const deleteChunk = (chunk: readonly C["_"]["data"][]) => {
     const condition = whereAll(inArray(idColumn, chunk as never[]), options.where);
     return extractAffectedRowCount(client.db.delete(table).where(condition).run());
   };

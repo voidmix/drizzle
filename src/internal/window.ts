@@ -12,18 +12,21 @@ export interface WindowOptions {
   tieBreaker?: "id";
   strict?: boolean | undefined;
 }
-export function cursorOrder(options: WindowOptions, idColumn: Column, idKey: string) {
+function validateDirection(options: WindowOptions) {
   if (
     [options.before, options.after, options.cursor].filter((x) => x !== null && x !== undefined)
       .length > 1
   )
     throw new TypeError("Specify one of before, after or cursor");
+}
+export function cursorOrder(options: WindowOptions, idColumn: Column, idKey: string) {
   const order = [...options.orderBy];
   if (options.tieBreaker === "id" && !order.some((o) => o.column === idColumn))
     order.push({ key: idKey, column: idColumn, direction: "asc" });
   return order;
 }
 export function windowQuery(options: WindowOptions) {
+  validateDirection(options);
   const reverse = options.before !== undefined && options.before !== null;
   const order = reverse
     ? options.orderBy.map((o) => ({

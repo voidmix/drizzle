@@ -68,4 +68,4 @@ export async function createTestPg<TRelations extends AnyRelations = EmptyRelati
     throw error;
   }
 }
-export { defineFactory, defineSeeder } from "./factory.js";
+export { assertRowCount, defineFactory, defineSeeder } from "./factory.js";

@@ -35,4 +35,4 @@ export function createTestSqlite<TRelations extends AnyRelations = EmptyRelation
     throw error;
   }
 }
-export { defineFactory, defineSeeder } from "./factory.js";
+export { assertRowCount, defineFactory, defineSeeder } from "./factory.js";

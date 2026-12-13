@@ -104,11 +104,13 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
     async updateOrCreate(match, values) {
       const { row, target } = h.policy.lookup(match, values);
       h.policy.validate(values, "update");
-      return ctx.repo.upsertOne(row as TInsert, {
+      const rows = await ctx.repo.upsert([row as TInsert], {
         target: target as IndexColumn[],
         updateMode: "provided",
+        setWhere: h.applySoftDeleteFilter(undefined),
         excludeFromUpdate: Object.keys(match),
       });
+      return rows[0] ?? ctx.repo.findOneOrThrow(h.conflictWhere(row as TInsert, target));
     },
     batchUpdate(items) {
       const parent = activeEffects(executor);

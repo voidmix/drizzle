@@ -223,6 +223,7 @@ export function createRepoHelpers<TTable extends Table>(
   ) => ({
     ...opts,
     versionColumn: options.versionColumn,
+    updatedAtColumn: options.updatedAtColumn,
     excludeFromUpdate: [
       ...policy.excluded,
       ...defaultUpsertExclude,

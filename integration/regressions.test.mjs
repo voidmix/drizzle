@@ -305,6 +305,13 @@ test("PG – default migration lock must work with maxConnections=1", async (t) 
       );
       assert.equal(runs, 1);
       const demo = pgTable("demo", { id: pgInt().primaryKey(), score: pgInt() });
+      const parallel = await Promise.all(
+        [client, other].map((c) =>
+          c.repo(demo, { idColumn: demo.id }).findOrCreate({ id: 88 }, { score: 1 }),
+        ),
+      );
+      assert.equal(parallel.filter((x) => x.created).length, 1);
+      await client.sql`delete from demo where id=88`;
       const observed = client.repo(demo, {
         idColumn: demo.id,
         hooks: {

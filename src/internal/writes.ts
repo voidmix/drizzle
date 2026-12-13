@@ -10,6 +10,17 @@ export function writePolicy<T extends Table>(
   const columns = getTableColumns(table) as Record<string, Column>;
   const keys = Object.keys(columns);
   const version = options.versionColumn;
+  if (
+    version &&
+    (!version.notNull ||
+      [
+        options.idColumn,
+        options.createdAtColumn,
+        options.updatedAtColumn,
+        options.deletedAtColumn,
+      ].includes(version))
+  )
+    throw new TypeError("versionColumn must be a separate non-null numeric column");
   const versionKey = version && resolveTableColumnKey(table, version);
   const allowed = (input: readonly PropertyKey[] | undefined) => {
     if (input === undefined) return;

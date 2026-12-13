@@ -100,7 +100,9 @@ export interface DialectRepositoryOptions<
   hooks?: RepositoryObserver<TTable, TIdColumn["_"]["data"]>;
   observers?: readonly RepositoryObserver<TTable, TIdColumn["_"]["data"]>[];
   writable?: WritePolicy<TTable> | undefined;
-  versionColumn?: (TableColumn<NoInfer<TTable>> & Column & { _: { data: number } }) | undefined;
+  versionColumn?:
+    | (TableColumn<NoInfer<TTable>> & Column & { _: { data: number; notNull: true } })
+    | undefined;
   idColumn: TIdColumn & TableColumn<NoInfer<TTable>>;
   idKey?: keyof TTable["_"]["columns"] | undefined;
   /** Optional `created_at` column stamped on insert when omitted and auto-excluded from upsert updates. */
