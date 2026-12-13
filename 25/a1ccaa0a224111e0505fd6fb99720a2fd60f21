@@ -1,0 +1,58 @@
+src/sqlite/repository.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 46,49
+integration/repository.test.mjs
+  s_fe5ef528d4d02d::t_61b5306169e2e3 31,33,209-252
+  s_fe5ef528d4d02d::t_6a824e3028d05f 253
+src/pg/repository-walk.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 16,22,26,34,43
+src/pg/repository-types.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 37
+src/sqlite/repository-delete.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 72
+src/sql/cursor.ts
+  s_fe5ef528d4d02d::t_fa3873e26efb58 4,8,12,70-90,110-117
+src/pg/repository-write.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 63,70,73,76-77,91,99,102,107,113,121,152,155,161,176
+src/internal/lifecycle.ts
+  s_fe5ef528d4d02d::t_a41a66d543eff5 101,123
+src/internal/window.ts
+  s_fe5ef528d4d02d::t_a41a66d543eff5 23,25
+src/pg/repository.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 42,45
+src/sqlite/repository-read.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 46,50,71,74,78,100,104,121,133
+src/sqlite/repository-types.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 42
+src/internal/writes.ts
+  s_fe5ef528d4d02d::t_a41a66d543eff5 36,66-72,88
+src/sql/columns.ts
+  s_fe5ef528d4d02d::t_a41a66d543eff5 57-59
+src/pg/repository-delete.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 66
+src/pg/repository-read.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 46,50,69,72,76,96,100,117,132
+src/internal/plans.ts
+  s_fe5ef528d4d02d::t_a41a66d543eff5 60,63
+  s_fe5ef528d4d02d::t_1d4d33a14a8e92 84,95-111
+src/sqlite/repository-walk.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 17,23,27,35,44
+src/sqlite/repository-write.ts
+  s_fe5ef528d4d02d::t_b98d34cce0abe2 69,79,82,85-86,101,110,113,118,124,152-153,157,174
+  s_fe5ef528d4d02d::t_61b5306169e2e3 128
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "25a1ccaa0a224111e0505fd6fb99720a2fd60f21",
+  "prompts": {},
+  "sessions": {
+    "s_fe5ef528d4d02d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26f65-d462-7572-8be8-7ea465dc1043",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Zack <heyloyep@gmail.com>"
+    }
+  }
+}
