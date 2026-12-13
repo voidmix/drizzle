@@ -123,3 +123,62 @@ test("debug logging cannot fail writes or replace driver errors", async (t) => {
   }
   await new Promise((resolve) => setImmediate(resolve));
 });
+
+test("sample only fast successes before formatting and keep slow queries and failures", (t) => {
+  const events = [];
+  const config = { logAll: true, sampleRate: 0, logger: (event) => events.push(event) };
+  const client = open(t, createQueryDebugger({ ...config, slowThresholdMs: 1e6 }));
+  assert.equal(client.db.get(sql`select 1 as id`).id, 1);
+  assert.equal(events.length, 0);
+  assert.throws(() => client.db.get(sql`select * from missing`));
+  assert.equal(events.length, 1);
+  assert.equal(events[0].status, "error");
+  const slow = open(t, createQueryDebugger({ ...config, slowThresholdMs: 0 }));
+  slow.db.get(sql`select 1`);
+  assert.equal(events.length, 2);
+  assert.ok(events[1].slow);
+  const random = t.mock.method(Math, "random", () => 0.75);
+  const sampled = open(
+    t,
+    createQueryDebugger({ ...config, sampleRate: 0.5, slowThresholdMs: 1e6 }),
+  );
+  sampled.db.get(sql`select 2`);
+  assert.equal(events.length, 2);
+  random.mock.mockImplementation(() => 0.25);
+  sampled.db.get(sql`select 3`);
+  assert.equal(events.length, 3);
+  assert.match(events[2].sql, /SELECT\s+3/);
+});
+
+test("large statements keep their exact SQL and native bindings are reused", (t) => {
+  const events = [];
+  const debug = createQueryDebugger({
+    logAll: true,
+    maxFormatLength: 10,
+    logger: (event) => events.push(event),
+  });
+  const raw = open(t).raw;
+  const wrapped = debug.wrapSqlite(raw);
+  assert.equal(wrapped.prepare, wrapped.prepare);
+  const statement = "select ? as value";
+  const stmt = wrapped.prepare(statement);
+  assert.equal(stmt.get, stmt.get);
+  assert.equal(stmt.setReturnArrays, stmt.setReturnArrays);
+  assert.equal(stmt.get("first").value, "first");
+  assert.equal(stmt.get("second").value, "second");
+  assert.equal(wrapped.prepare("select 1").get()["1"], 1);
+  assert.deepEqual(
+    events.map((e) => e.sql),
+    [statement, statement, "SELECT\n  1"],
+  );
+});
+
+test("debug option bounds are validated at creation", () => {
+  for (const value of [-1, Infinity, NaN, 1.01]) {
+    assert.throws(() => createQueryDebugger({ sampleRate: value }), /sampleRate/);
+  }
+  for (const value of [-1, Infinity, NaN, 1.5]) {
+    assert.throws(() => createQueryDebugger({ formatCacheSize: value }), /formatCacheSize/);
+    assert.throws(() => createQueryDebugger({ maxFormatLength: value }), /maxFormatLength/);
+  }
+});

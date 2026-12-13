@@ -38,8 +38,11 @@ The debugger observes Drizzle statements from `client.db` and repositories, incl
 | Option            | Default | Behavior                                                                                                                               |
 | ----------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `slowThresholdMs` | `200`   | A query is slow when its duration reaches this many milliseconds. Use a finite nonnegative number.                                     |
-| `logAll`          | `false` | Include fast successful queries. Slow queries and failures always produce one event each.                                              |
+| `logAll`          | `false` | Include fast successes according to `sampleRate`. Slow queries and failures always produce one event each.                             |
 | `format`          | `true`  | Format only statements selected for logging. Set to `false` to preserve the original text.                                             |
+| `sampleRate`      | `1`     | Probability of logging each fast success when `logAll` is enabled. Accepts numbers from 0 to 1.                                        |
+| `formatCacheSize` | `128`   | Maximum formatted statements retained per debugger per dialect. Set to zero to disable caching.                                        |
+| `maxFormatLength` | `4096`  | Statements longer than this JavaScript string length bypass formatting and caching. The logger receives the full original text.        |
 | `logger`          | Console | Send events to a custom callback. The default uses `console.warn` for slow queries and failures and `console.debug` for other queries. |
 
 ```ts
@@ -54,6 +57,23 @@ const debug = createQueryDebugger({
 ```
 
 Each `QueryEvent` includes a dialect (`postgresql` or `sqlite`), statement text, elapsed milliseconds, a slow flag, and status (`ok` or `error`). Failures include a normalized error code. Events omit bound values, result rows, and raw errors. **Literals and comments in SQL remain visible.** Keep sensitive values in bind parameters. Drizzle's separate `logger` option can also log parameters.
+
+## Control formatting costs
+
+To keep every slow query and error while reviewing about 5% of fast queries, enable sampling on the debugger.
+
+```ts
+const debug = createQueryDebugger({
+  logAll: true,
+  sampleRate: 0.05,
+  formatCacheSize: 128,
+  maxFormatLength: 4096,
+});
+```
+
+The debugger filters events before formatting. For selected events it reuses the formatted text of identical SQL templates, evicting the least recently used entry when the cache fills. Different bound values can reuse a template. Each dialect has its own cache. The cache stores no query results or parameter arrays.
+
+Set both size limits to nonnegative integers. If statements contain sensitive literals, avoid logging them. Setting `formatCacheSize: 0` also prevents retaining statement text in the formatter cache. For highly variable SQL, `format: false` skips formatting and caching entirely. The standalone `formatSql` helper runs independently of debugger options.
 
 ## Interpret timings
 

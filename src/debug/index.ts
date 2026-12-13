@@ -1,7 +1,9 @@
 import { formatDialect, postgresql, sqlite } from "sql-formatter";
-import { createDbMonitor, type DbOperation } from "../core/monitor.js";
+import { normalizeDbError } from "../core/errors.js";
+import type { DbOperation } from "../core/monitor.js";
 import type { CompiledSql, SqlCompilable } from "../sql/utils.js";
-import { wrapPgDriver, wrapSqliteDriver } from "./drivers.js";
+import { wrapPgDriver, wrapSqliteDriver, type Report } from "./drivers.js";
+import { createLogFormatter } from "./format.js";
 
 export type QueryDialect = "postgresql" | "sqlite";
 
@@ -18,6 +20,12 @@ export interface QueryDebugOptions {
   logAll?: boolean;
   /** Pretty-print statements selected for logging. Defaults to true. */
   format?: boolean;
+  /** Fraction of fast successes to log with logAll. Slow queries and errors always pass. */
+  sampleRate?: number;
+  /** LRU capacity per dialect. Defaults to 128. Set to zero to disable caching. */
+  formatCacheSize?: number;
+  /** Longer statements are logged unchanged and bypass the cache. Defaults to 4096. */
+  maxFormatLength?: number;
   /** Receives statement text and timing, without bound values or raw errors. */
   logger?: (event: QueryEvent) => void;
 }
@@ -53,33 +61,57 @@ export function createQueryDebugger({
   slowThresholdMs = 200,
   logAll = false,
   format = true,
+  sampleRate = 1,
+  formatCacheSize = 128,
+  maxFormatLength = 4096,
   logger = logQuery,
 }: QueryDebugOptions = {}) {
-  function reporter(dialect: QueryDialect) {
-    return (event: DbOperation) => {
-      const slow = event.durationMs >= slowThresholdMs;
-      if (!slow && !logAll && event.status === "ok") return;
-      const { name, ...operation } = event;
-      return logger({
-        ...operation,
-        dialect,
-        slow,
-        sql: format ? formatSql(name, dialect) : name,
-      });
+  if (!Number.isFinite(slowThresholdMs) || slowThresholdMs < 0)
+    throw new RangeError("Invalid slowThresholdMs");
+  if (!Number.isFinite(sampleRate) || sampleRate < 0 || sampleRate > 1)
+    throw new RangeError("Invalid sampleRate");
+  if (!Number.isSafeInteger(formatCacheSize) || formatCacheSize < 0)
+    throw new RangeError("Invalid formatCacheSize");
+  if (!Number.isSafeInteger(maxFormatLength) || maxFormatLength < 0)
+    throw new RangeError("Invalid maxFormatLength");
+
+  function reporter(dialect: QueryDialect): Report {
+    const display = format
+      ? createLogFormatter((sql) => formatSql(sql, dialect), formatCacheSize, maxFormatLength)
+      : undefined;
+    return (sql, start, status, error) => {
+      const durationMs = performance.now() - start;
+      const slow = durationMs >= slowThresholdMs;
+      // Skip allocations, formatting and random sampling on the default fast path.
+      if (status === "ok" && !slow) {
+        if (!logAll || sampleRate === 0) return;
+        if (sampleRate < 1 && Math.random() >= sampleRate) return;
+      }
+      try {
+        const event: QueryEvent = {
+          dialect,
+          durationMs,
+          status,
+          slow,
+          sql: display ? display(sql) : sql,
+        };
+        if (status === "error") event.code = normalizeDbError(error).code;
+        const outcome: unknown = logger(event);
+        if (outcome instanceof Promise) void outcome.catch(() => {});
+      } catch {
+        // Diagnostics must never change a query result or mask a driver exception.
+      }
     };
   }
 
-  const pg = createDbMonitor({ slowThresholdMs, onOperation: reporter("postgresql") });
-  const onSqlite = reporter("sqlite");
-  const sqliteMonitor = createDbMonitor({ slowThresholdMs, onOperation: onSqlite });
-  // Successful preparation is separate from execution, especially for reused statements.
-  const prepare = createDbMonitor({ onError: onSqlite });
+  const pg = reporter("postgresql");
+  const sqliteReport = reporter("sqlite");
   return {
     wrapPg<T extends { unsafe(sql: string): PromiseLike<unknown> }>(client: T) {
-      return wrapPgDriver(client, pg.measure);
+      return wrapPgDriver(client, pg);
     },
     wrapSqlite<T extends { prepare(sql: string): object }>(client: T) {
-      return wrapSqliteDriver(client, sqliteMonitor.measure, prepare.measure);
+      return wrapSqliteDriver(client, sqliteReport);
     },
   };
 }
