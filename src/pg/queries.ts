@@ -24,6 +24,7 @@ import {
   type DialectUpsertOptions,
 } from "../internal/contracts.js";
 import {
+  PG_SAFE_BIND_PARAMS,
   finalizeCursorPage,
   normalizeNonNegativeInt,
   normalizeOrderBy,
@@ -61,8 +62,6 @@ export type PgUpdateManyBaseOptions<TTable extends PgTable> = DialectUpdateManyB
   TTable,
   PgColumn
 >;
-
-const PG_SAFE_BIND_PARAMS = 60_000;
 
 export async function pgCountRows<TTable extends PgTable>(
   db: PgExecutor,

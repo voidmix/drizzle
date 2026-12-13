@@ -5,6 +5,9 @@ import { extractKeysetCursor } from "../sql/cursor.js";
 import { whereAll, whereAny, increment } from "../sql/expressions.js";
 import { computeSafeBatchSize } from "../sql/utils.js";
 import { windowQuery, windowPage, type WindowOptions } from "./window.js";
+export const PG_SAFE_BIND_PARAMS = 60_000;
+export const SQLITE_SAFE_BIND_PARAMS = 900;
+
 export function normalizeOrderBy<T>(orderBy?: T | readonly T[]): T[] {
   if (!orderBy) return [];
   return Array.isArray(orderBy) ? [...orderBy] : [orderBy as T];

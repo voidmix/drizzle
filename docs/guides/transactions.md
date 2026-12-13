@@ -47,7 +47,7 @@ Set `hooks` or pass an ordered `observers` array when creating a repository.
 - `afterInsert`, `afterUpdate`, `afterSoftDelete`, and `afterRestore` receive the resulting row and a context.
 - `afterDelete` receives the permanently deleted row's ID and a context.
 
-Observers run inline for single-row methods and methods that call them, including `batchUpdate`. Set-based writes, conflict helpers, and direct Drizzle queries do not emit individual row events. To register `ctx.afterCommit` from an observer, use a repository bound to a managed client transaction.
+Observers run inline for single-row methods and methods that call them. An `afterUpdate` observer makes [`batchUpdate`](repositories.md#updating-different-rows) execute sequentially so each callback sees the state of its own write. Set-based writes, conflict helpers, and direct Drizzle queries do not emit individual row events. To register `ctx.afterCommit` from an observer, use a repository bound to a managed client transaction.
 
 ## Errors and timings
 

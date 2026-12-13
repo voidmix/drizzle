@@ -60,7 +60,7 @@ Configure `writable.insert` and `writable.update` to reject unexpected fields on
 - `findOrCreate(match, values)` — Supply a complete unique constraint as a nonempty match with non-null values. Reads first, inserts with a conflict target, then reads back if another writer won. An invisible conflict or concurrent removal can yield a not-found error.
 - `firstOrCreate` / `updateOrCreate` — Return the row. `firstOrCreate` leaves existing rows untouched. `updateOrCreate` uses a conflict update, preserving omitted fields and the match keys. Supply disjoint objects that form a valid insert. Values must satisfy both insert and update policies. A hidden deleted row must be restored or addressed explicitly with `withDeleted()`.
 - `insertOrIgnore` / `replicate` — Return null on an ignored conflict, or copy an existing row with overrides. Replication drops the configured ID, managed lifecycle and version fields, generated columns and fields outside the insert policy. Supply any required replacement keys.
-- `batchUpdate([{ id, set, expectedVersion? }])` — Executes ordered per-row writes in one transaction, including repeated IDs. A missing row or version conflict rolls back the entire batch.
+- [`batchUpdate`](#updating-different-rows) applies different patches to existing rows in one transaction.
 - `incrementById` / `decrementById` / `touch` — Atomic arithmetic on a numeric column, or a timestamp update requiring `updatedAtColumn`.
 
 ### Bulk operations
@@ -89,7 +89,28 @@ By default, omitted properties still take their insert defaults. Use `updateMode
 
 Use `updateMany({ where, set })` for a shared patch. Both `updateMany` and `deleteWhere` require a predicate. Single-chunk inserts, upserts, and deletions by ID skip extra transaction round trips.
 
-For large imports, keep adjacent rows in the same shape when using `updateMode: "provided"`. Each change in the set of supplied fields starts a separate group of statements. Reserve `batchUpdate` for ordered per-row writes with individual checks.
+For large imports, keep adjacent rows in the same shape when using `updateMode: "provided"`. Each change in the set of supplied fields starts a separate group of statements.
+
+### Updating different rows
+
+Use `batchUpdate` when each ID needs its own values. Both PostgreSQL and SQLite combine compatible patches into one `UPDATE … FROM (VALUES …) RETURNING` per chunk. SQLite returns the array synchronously.
+
+```ts
+const renamed = await people.batchUpdate(
+  [
+    { id: 9, set: { name: "Ada" }, expectedVersion: 3 },
+    { id: 4, set: { name: "Lin" } },
+  ],
+  { chunkSize: 200 },
+);
+```
+
+- Results follow input order, even when the database returns rows in a different order. A repeated ID starts a new chunk so each update sees the previous version and returns its own result.
+- Each patch can change different columns. An omitted or `undefined` field keeps its previous value. An explicit `null` clears a nullable field. Managed timestamps, version increments, writable fields, scopes, and soft-delete visibility still apply.
+- A missing or invisible row raises `DbNotFoundError`. A checked write that misses raises `DbOptimisticLockError`. Any failure rolls back every chunk.
+- `chunkSize` defaults to 500. The planner also limits bound values per statement, so wide patches may use smaller chunks. Use stable, unique scalar IDs in the same representation returned by Drizzle.
+
+SQL may update distinct IDs within one statement in any order. Use `{ chunkSize: 1 }` when a trigger, a unique constraint, or a dependency between rows requires strictly sequential writes. Repositories with `afterUpdate` observers, custom single-row update methods, or Drizzle update callbacks keep the sequential path. Individual ID changes, SQL expressions, and empty patches without managed fields also use the single-row method.
 
 ## Soft deletes and restoration
 

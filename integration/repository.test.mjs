@@ -90,6 +90,128 @@ for (const isPg of [false, true]) {
     );
   });
 
+  const updates = [];
+  contract(
+    "batchUpdate combines mixed patches, checks versions and restores input order",
+    async (repo, make) => {
+      const versioned = make({ versionColumn: users.version });
+      const batch = [
+        { id: 3, set: { note: null }, expectedVersion: 1 },
+        { id: 1, set: { org: 5, note: undefined } },
+        { id: 2, set: { note: "'quoted' ? $1", org: 8 }, expectedVersion: 1 },
+      ];
+      updates.length = 0;
+      const rows = await versioned.batchUpdate(batch);
+      assert.deepEqual(
+        rows.map(({ id, org, note, version }) => [id, org, note, version]),
+        [
+          [3, 1, null, 2],
+          [1, 5, "new", 2],
+          [2, 8, "'quoted' ? $1", 2],
+        ],
+      );
+      assert.equal(updates.length, 1);
+      assert.match(updates[0], /from \(values/i);
+      assert.doesNotMatch(updates[0], /quoted/);
+      updates.length = 0;
+      const repeated = await versioned.batchUpdate([
+        { id: 1, set: { note: "one" }, expectedVersion: 2 },
+        { id: 3, set: { note: "two" } },
+        { id: 1, set: { note: "three" }, expectedVersion: 3 },
+        { id: 2, set: { note: "four" } },
+      ]);
+      assert.equal(updates.length, 2);
+      assert.deepEqual(
+        repeated.map((row) => [row.id, row.note, row.version]),
+        [
+          [1, "one", 3],
+          [3, "two", 3],
+          [1, "three", 4],
+          [2, "four", 3],
+        ],
+      );
+      await assert.rejects(
+        async () =>
+          versioned.batchUpdate(
+            [
+              { id: 1, set: { note: "undo" } },
+              { id: 2, set: { org: 3 } },
+              { id: 3, set: { note: "undo" }, expectedVersion: 2 },
+              { id: 1, set: { note: "undo" } },
+            ],
+            { chunkSize: 2 },
+          ),
+        { code: "OPTIMISTIC_LOCK" },
+      );
+      assert.deepEqual(await repo.findById(1), repeated[2]);
+      assert.deepEqual(await repo.findById(2), repeated[3]);
+      await assert.rejects(async () => repo.batchUpdate(batch), /expectedVersion requires/);
+      await assert.rejects(
+        async () =>
+          versioned.batchUpdate([
+            { id: 1, set: { version: 5 } },
+            { id: 2, set: { org: 3 } },
+          ]),
+        /writable/,
+      );
+      await assert.rejects(async () => repo.batchUpdate(batch, { chunkSize: 0 }), /chunkSize/);
+      assert.deepEqual(await repo.batchUpdate([]), []);
+    },
+    {
+      logQuery(q) {
+        if (/^update /i.test(q)) updates.push(q);
+      },
+    },
+  );
+
+  contract(
+    "batchUpdate respects visibility, callbacks, and sequential escape hatches",
+    async (repo, make) => {
+      const batch = [
+        { id: 1, set: { note: "first" } },
+        { id: 2, set: { note: "second" } },
+      ];
+      await assert.rejects(async () => repo.scope(eq(users.org, 1)).batchUpdate(batch), {
+        code: "NOT_FOUND",
+      });
+      assert.equal((await repo.findById(1)).note, "new");
+      await repo.softDeleteById(2);
+      await assert.rejects(async () => repo.batchUpdate(batch), { code: "NOT_FOUND" });
+      assert.equal((await repo.findById(1)).note, "new");
+      assert.equal((await repo.withDeleted().batchUpdate(batch)).length, 2);
+      await repo.restoreById(2);
+      const events = [];
+      const observed = make({
+        hooks: {
+          afterUpdate(row, ctx) {
+            events.push(row.id);
+            ctx.afterCommit(() => {
+              events.push("done:" + row.id);
+            });
+          },
+        },
+      });
+      await observed.batchUpdate(batch);
+      assert.deepEqual(events, [1, 2, "done:1", "done:2"]);
+      events.length = 0;
+      await assert.rejects(
+        async () => observed.batchUpdate([...batch, { id: 999, set: { note: "fail" } }]),
+        { code: "NOT_FOUND" },
+      );
+      assert.deepEqual(events, [1, 2]);
+      const changed = await repo.batchUpdate([
+        { id: 1, set: {} },
+        { id: 2, set: { id: 8 } },
+        { id: 8, set: { note: "moved" } },
+      ]);
+      assert.deepEqual(
+        changed.map((row) => row.id),
+        [1, 8, 8],
+      );
+      assert.equal(changed[2].note, "moved");
+    },
+  );
+
   contract("conflict policies, version checks and transactional patches", async (repo, make) => {
     const r = make({
       versionColumn: users.version,

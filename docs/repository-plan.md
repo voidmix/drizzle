@@ -25,7 +25,7 @@ The existing ESM entry points remain unchanged. PostgreSQL operations are asynch
 - `src/internal` contains shared logic for lifecycle management, input validation, write policies, batching, and cursor calculation. Each dialect handles SQL execution and its synchronous or asynchronous behavior.
 - Scopes filter repository queries. Native Drizzle operations remain independent. Supply explicit field values when inserting rows. Repositories with arbitrary SQL scopes reject record creation.
 - `deleteById` still permanently deletes rows. Use `restoreById` or `restoreWhere` to recover soft-deleted rows. Preview pruning before running it, and set a row limit or wrap the operation in an outer transaction as needed.
-- `batchUpdate` writes rows sequentially in a transaction. Each row can specify different fields and an expected version. Use chunked upserts for large imports. Query timing requires explicit instrumentation. The library installs no global interceptors.
+- The original `batchUpdate` implementation wrote rows sequentially. See the [current batching behavior](guides/repositories.md#updating-different-rows). Each row can specify different fields and an expected version. Use chunked upserts for large imports. Query timing requires explicit instrumentation. The library installs no global interceptors.
 - TypeScript and runtime checks both enforce writable field allowlists. `type-fest` remains a development dependency. The build inlines the required types into declaration files and adds no runtime dependencies.
 
 ## Upgrade and regression checklist

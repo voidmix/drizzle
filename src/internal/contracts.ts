@@ -254,6 +254,8 @@ export interface DialectRepositoryMethods<
   ): MaybePromise<InferSelectModel<TTable>, TMode>;
   batchUpdate(
     items: readonly { id: TId; set: Patch; expectedVersion?: number }[],
+    /** Maximum rows per statement. Use 1 for strictly sequential writes. */
+    options?: { chunkSize?: number | undefined },
   ): MaybePromise<InferSelectModel<TTable>[], TMode>;
   insert(row: Create): MaybePromise<InferSelectModel<TTable>, TMode>;
   batchInsert(

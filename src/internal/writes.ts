@@ -54,11 +54,14 @@ export function writePolicy<T extends Table>(
     });
     return { target, row: { ...values, ...match } };
   };
-  function condition(where: SQL, expected?: number) {
-    if (expected === undefined) return where;
+  function validateVersion(expected: number) {
     if (!version || !Number.isSafeInteger(expected))
       throw new TypeError("expectedVersion requires versionColumn and an integer");
-    return whereAll(where, eq(version, expected))!;
+    return version;
+  }
+  function condition(where: SQL, expected?: number) {
+    if (expected === undefined) return where;
+    return whereAll(where, eq(validateVersion(expected), expected))!;
   }
   const bump = version && versionKey ? { [versionKey]: increment(version) } : {};
   return {
@@ -82,6 +85,7 @@ export function writePolicy<T extends Table>(
       return { ...Object.fromEntries(entries), ...overrides };
     },
     validate,
+    validateVersion,
     lookup,
     condition,
     bump,

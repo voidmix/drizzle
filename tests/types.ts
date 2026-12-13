@@ -78,6 +78,12 @@ export function writeTypes(pg: PgExecutor, client: SqliteClient) {
     writable: { insert: ["id", "name"], update: ["name"] },
   });
   repo.updateById(1, { name: "yes" });
+  const batch: Promise<(typeof users.$inferSelect)[]> = repo.batchUpdate(
+    [{ id: 1, set: { name: "ok" } }],
+    { chunkSize: 10 },
+  );
+  // @ts-expect-error batch fields must obey the update policy
+  repo.batchUpdate([{ id: 1, set: { role: "no" } }]);
   // @ts-expect-error raw lookup must follow the ID type
   pgFindByIds(pg, users, users.id, ["1"]);
   // @ts-expect-error protected field
@@ -89,8 +95,12 @@ export function writeTypes(pg: PgExecutor, client: SqliteClient) {
   repo.findOrCreate({ id: 1 }, { name: "alice" });
   const local = sqliteTable("users", { id: int().primaryKey(), name: sqliteText() });
   const r = client.repo(local, { idColumn: local.id, writable: { update: ["name"] } });
+  const localRows: (typeof local.$inferSelect)[] = r.batchUpdate([{ id: 1, set: { name: "ok" } }]);
+  // @ts-expect-error numeric IDs only
+  r.batchUpdate([{ id: "one", set: { name: "no" } }]);
   // @ts-expect-error protected id
   r.updateById(1, { id: 2 });
+  return { batch, localRows };
 }
 
 export function pivotTypes(db: PgExecutor) {

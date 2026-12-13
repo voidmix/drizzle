@@ -22,6 +22,7 @@ import {
   type DialectUpsertOptions,
 } from "../internal/contracts.js";
 import {
+  SQLITE_SAFE_BIND_PARAMS,
   finalizeCursorPage,
   normalizeNonNegativeInt,
   normalizeOrderBy,
@@ -61,8 +62,6 @@ export type SqliteUpdateManyBaseOptions<TTable extends SQLiteTable> = DialectUpd
   TTable,
   SQLiteColumn
 >;
-
-const SQLITE_SAFE_BIND_PARAMS = 900;
 
 export function sqliteCountRows<TTable extends SQLiteTable>(
   db: SqliteDatabaseHandle,

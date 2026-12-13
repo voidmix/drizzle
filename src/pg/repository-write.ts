@@ -1,6 +1,7 @@
 import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { DbOptimisticLockError } from "../core/errors.js";
+import { batchUpdatePlans } from "../internal/batch-update.js";
 import type { RepositoryUpdateOptions } from "../internal/contracts.js";
 import { beginEffects, flushEffects, commitContext, activeEffects } from "../internal/effects.js";
 import { requireFound } from "../internal/extensions.js";
@@ -8,9 +9,7 @@ import { resolveTableColumnKey } from "../sql/columns.js";
 import { increment } from "../sql/expressions.js";
 import { pgBatchInsert, pgUpdateMany, pgUpsert, type PgUpsertOptions } from "./queries.js";
 import type { RepoContext, PgRepository } from "./repository-types.js";
-export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgColumn>(
-  ctx: RepoContext<TTable, C>,
-): Pick<
+type WriteMethods<TTable extends PgTable, C extends IndexColumn & PgColumn> = Pick<
   PgRepository<TTable, C["_"]["data"]>,
   | "incrementById"
   | "decrementById"
@@ -28,7 +27,10 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
   | "updateById"
   | "updateByIdOrThrow"
   | "updateMany"
-> {
+>;
+export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgColumn>(
+  ctx: RepoContext<TTable, C>,
+): WriteMethods<TTable, C> {
   const { executor, table, options, h } = ctx;
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
@@ -56,7 +58,7 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
       ? pgUpdateMany(executor, table, { ...plan, set, returning: true })
       : pgUpdateMany(executor, table, { ...plan, set, returning: false });
   }
-  return {
+  const methods: WriteMethods<TTable, C> = {
     async incrementById(id, column, by = 1) {
       const key = resolveTableColumnKey(table, column);
       if (!Number.isFinite(by)) throw new TypeError("Invalid increment");
@@ -112,16 +114,34 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
       });
       return rows[0] ?? ctx.repo().findOneOrThrow(h.conflictWhere(row as TInsert, target));
     },
-    batchUpdate(items) {
+    batchUpdate(items, opts) {
+      if (!items.length) return Promise.resolve([]);
+      const sequential =
+        observers.some((observer) => observer.afterUpdate) ||
+        ctx.repo().updateById !== methods.updateById ||
+        ctx.repo().updateByIdOrThrow !== methods.updateByIdOrThrow;
       const parent = activeEffects(executor);
       return executor
         .transaction(async (tx) => {
           const effects = beginEffects(tx);
           try {
-            const bound = ctx.repo().withTx(tx);
+            let bound: Methods | undefined;
             const result: TSelect[] = [];
-            for (const { id, set, expectedVersion } of items)
-              result.push(await bound.updateByIdOrThrow(id, set, { expectedVersion }));
+            for (const plan of batchUpdatePlans(ctx, items, "pg", sequential, opts?.chunkSize)) {
+              if ("item" in plan) {
+                bound ??= ctx.repo().withTx(tx);
+                const { id, set, expectedVersion } = plan.item;
+                result.push(await bound.updateByIdOrThrow(id, set, { expectedVersion }));
+              } else {
+                const rows = await tx
+                  .update(table)
+                  .set(plan.set as never)
+                  .from(plan.from)
+                  .where(plan.where)
+                  .returning();
+                result.push(...plan.ordered(rows as unknown as TSelect[]));
+              }
+            }
             return { result, pending: effects.pending };
           } finally {
             effects.close();
@@ -179,4 +199,5 @@ export function writeMethods<TTable extends PgTable, C extends IndexColumn & PgC
     },
     updateMany: updateMany as Methods["updateMany"],
   };
+  return methods;
 }

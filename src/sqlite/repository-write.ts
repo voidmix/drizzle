@@ -1,6 +1,7 @@
 import { eq, type InferInsertModel, type InferSelectModel } from "drizzle-orm";
 import type { IndexColumn, SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { DbOptimisticLockError } from "../core/errors.js";
+import { batchUpdatePlans } from "../internal/batch-update.js";
 import type { RepositoryUpdateOptions } from "../internal/contracts.js";
 import { commitContext } from "../internal/effects.js";
 import { requireFound } from "../internal/extensions.js";
@@ -14,9 +15,7 @@ import {
 } from "./queries.js";
 import type { RepoContext, SqliteRepository } from "./repository-types.js";
 import { runSync } from "./sync.js";
-export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn & SQLiteColumn>(
-  ctx: RepoContext<TTable, C>,
-): Pick<
+type WriteMethods<TTable extends SQLiteTable, C extends IndexColumn & SQLiteColumn> = Pick<
   SqliteRepository<TTable, C["_"]["data"]>,
   | "incrementById"
   | "decrementById"
@@ -34,7 +33,10 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
   | "updateById"
   | "updateByIdOrThrow"
   | "updateMany"
-> {
+>;
+export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn & SQLiteColumn>(
+  ctx: RepoContext<TTable, C>,
+): WriteMethods<TTable, C> {
   const { client, table, options, h } = ctx;
   type TSelect = InferSelectModel<TTable>;
   type TInsert = InferInsertModel<TTable>;
@@ -62,7 +64,7 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
       ? sqliteUpdateMany(client, table, { ...plan, set, returning: true })
       : sqliteUpdateMany(client, table, { ...plan, set, returning: false });
   }
-  return {
+  const methods: WriteMethods<TTable, C> = {
     incrementById(id, column, by = 1) {
       const key = resolveTableColumnKey(table, column);
       if (!Number.isFinite(by)) throw new TypeError("Invalid increment");
@@ -123,12 +125,30 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
       });
       return rows[0] ?? ctx.repo().findOneOrThrow(h.conflictWhere(row as TInsert, target));
     },
-    batchUpdate(items) {
+    batchUpdate(items, opts) {
+      if (!items.length) return [];
+      const sequential =
+        observers.some((observer) => observer.afterUpdate) ||
+        ctx.repo().updateById !== methods.updateById ||
+        ctx.repo().updateByIdOrThrow !== methods.updateByIdOrThrow;
       return client.transaction(() => {
         const bound = ctx.repo();
         const result: TSelect[] = [];
-        for (const { id, set, expectedVersion } of items)
-          result.push(bound.updateByIdOrThrow(id, set, { expectedVersion }));
+        for (const plan of batchUpdatePlans(ctx, items, "sqlite", sequential, opts?.chunkSize)) {
+          if ("item" in plan) {
+            const { id, set, expectedVersion } = plan.item;
+            result.push(bound.updateByIdOrThrow(id, set, { expectedVersion }));
+          } else {
+            const rows = client.db
+              .update(table)
+              .set(plan.set as never)
+              .from(plan.from)
+              .where(plan.where)
+              .returning()
+              .all();
+            result.push(...plan.ordered(rows as unknown as TSelect[]));
+          }
+        }
         return result;
       });
     },
@@ -176,4 +196,5 @@ export function writeMethods<TTable extends SQLiteTable, C extends IndexColumn &
       ),
     updateMany: updateMany as Methods["updateMany"],
   };
+  return methods;
 }

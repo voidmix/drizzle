@@ -28,7 +28,7 @@ import {
 } from "@voidmix/drizzle/sqlite";
 import { createTestPg } from "@voidmix/drizzle/testing/pg";
 import { eq, sql } from "drizzle-orm";
-import { integer as pgInt, timestamp, pgTable } from "drizzle-orm/pg-core";
+import { integer as pgInt, timestamp, pgTable, uuid, jsonb } from "drizzle-orm/pg-core";
 import { integer, text, sqliteTable } from "drizzle-orm/sqlite-core";
 
 const items = sqliteTable("items", {
@@ -97,6 +97,45 @@ test("SQLite – keyset pagination should pass through NULL groups", (t) => {
     }
     assert.equal(cursor, null);
   }
+});
+
+test("SQLite – batchUpdate bounds statement size and preserves column codecs", (t) => {
+  const params = [];
+  const { client } = fixture(t, {
+    logger: {
+      logQuery(q, values) {
+        if (/^update /i.test(q)) params.push(values.length);
+      },
+    },
+  });
+  client.raw.exec(
+    "create table records (record_id text primary key, data text, changed_at integer)",
+  );
+  const records = sqliteTable("records", {
+    recordId: text("record_id").primaryKey(),
+    payload: text("data", { mode: "json" }),
+    changedAt: integer("changed_at", { mode: "timestamp_ms" }),
+  });
+  const now = new Date("2026-05-11T12:00:00Z");
+  const repo = client.repo(records, {
+    idColumn: records.recordId,
+    updatedAtColumn: records.changedAt,
+    now: () => now,
+  });
+  const patches = Array.from({ length: 1000 }, (_, i) => ({
+    id: "record-" + i,
+    set: { payload: { index: i } },
+  }));
+  repo.batchInsert(patches.map(({ id }) => ({ recordId: id, changedAt: null })));
+  const rows = repo.batchUpdate(patches.toReversed());
+  assert.equal(rows.length, 1000);
+  assert.equal(params.length, 4);
+  assert.ok(params.every((count) => count <= 900));
+  assert.deepEqual(rows[0], { recordId: "record-999", payload: { index: 999 }, changedAt: now });
+  assert.deepEqual(rows.at(-1), { recordId: "record-0", payload: { index: 0 }, changedAt: now });
+  params.length = 0;
+  repo.batchUpdate(patches.slice(0, 3), { chunkSize: 1 });
+  assert.equal(params.length, 3);
 });
 
 test("SQLite – offset without limit", (t) => {
@@ -304,6 +343,31 @@ test("PG – default migration lock must work with maxConnections=1", async (t) 
         /committed/,
       );
       assert.equal(runs, 1);
+      const records = pgTable("batch_records", {
+        recordId: uuid("record_id").primaryKey(),
+        details: jsonb("payload"),
+        changedAt: timestamp("changed_at"),
+      });
+      await client.sql`create table batch_records(record_id uuid primary key, payload jsonb, changed_at timestamp)`;
+      const a = "aaaa0000-0000-0000-0000-000000000000";
+      const b = "bbbb0000-0000-0000-0000-000000000000";
+      const stamp = new Date("2026-05-11T12:00:00Z");
+      const recordsRepo = client.repo(records, {
+        idColumn: records.recordId,
+        updatedAtColumn: records.changedAt,
+        now: () => stamp,
+      });
+      await recordsRepo.batchInsert([{ recordId: a }, { recordId: b }]);
+      await client.transaction(async (tx) => {
+        const rows = await recordsRepo.withTx(tx).batchUpdate([
+          { id: b.toUpperCase(), set: { details: { values: [1, true, null] }, changedAt: null } },
+          { id: a, set: { details: null } },
+        ]);
+        assert.deepEqual(rows, [
+          { recordId: b, details: { values: [1, true, null] }, changedAt: null },
+          { recordId: a, details: null, changedAt: stamp },
+        ]);
+      });
       const demo = pgTable("demo", { id: pgInt().primaryKey(), score: pgInt() });
       const parallel = await Promise.all(
         [client, other].map((c) =>
