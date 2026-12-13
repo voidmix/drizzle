@@ -9,6 +9,7 @@ import {
   type DialectRepositoryMethods,
   type DialectRepositoryOptions,
 } from "../internal/contracts.js";
+import { beginEffects, flushEffects, commitContext, activeEffects } from "../internal/effects.js";
 import {
   applyRepoExtensions,
   requireFound,
@@ -82,6 +83,7 @@ export function createPgRepository<
     extensions: ReadonlyArray<(base: never) => Record<string, unknown>>,
     view: RepoView = {},
   ): PgRepository<TTable, TId> & TExtra {
+    const observers = [...(options.hooks ? [options.hooks] : []), ...(options.observers ?? [])];
     const h = createRepoHelpers(table, options, "createPgRepository", view);
     const base: PgRepository<TTable, TId> = {
       db: executor,
@@ -248,19 +250,36 @@ export function createPgRepository<
         });
       },
       batchUpdate(items) {
-        return executor.transaction(async (tx) => {
-          const bound = base.withTx(tx);
-          const result: TSelect[] = [];
-          for (const { id, set, expectedVersion } of items)
-            result.push(await bound.updateByIdOrThrow(id, set, { expectedVersion }));
-          return result;
-        });
+        const parent = activeEffects(executor);
+        return executor
+          .transaction(async (tx) => {
+            const effects = beginEffects(tx);
+            try {
+              const bound = base.withTx(tx);
+              const result: TSelect[] = [];
+              for (const { id, set, expectedVersion } of items)
+                result.push(await bound.updateByIdOrThrow(id, set, { expectedVersion }));
+              return { result, pending: effects.pending };
+            } finally {
+              effects.close();
+            }
+          })
+          .then(async ({ result, pending }) => {
+            if (parent) for (const fn of pending) parent.afterCommit(fn);
+            else await flushEffects(pending);
+            return result;
+          });
       },
       async insert(row) {
+        h.policy.validate(row, "insert");
+        for (const observer of observers)
+          if (observer.beforeInsert) row = await observer.beforeInsert(row);
         const rows = (await executor
           .insert(table)
           .values(h.stampInsert(row as Record<string, unknown>) as never)
           .returning()) as unknown as TSelect[];
+        for (const observer of observers)
+          if (observer.afterInsert) await observer.afterInsert(rows[0]!, commitContext(executor));
         return rows[0]!;
       },
       batchInsert: (rows, batchOpts) =>
@@ -294,6 +313,9 @@ export function createPgRepository<
           .where(condition)
           .returning()) as unknown as TSelect[];
         if (!rows[0] && readOpts?.expectedVersion !== undefined) throw new DbOptimisticLockError();
+        if (rows[0])
+          for (const observer of observers)
+            if (observer.afterUpdate) await observer.afterUpdate(rows[0], commitContext(executor));
         return rows[0] ?? null;
       },
       async updateByIdOrThrow(id, patch, readOpts) {
@@ -310,11 +332,14 @@ export function createPgRepository<
         ) as Promise<never>;
       },
       async deleteById(id) {
-        return (
+        const deleted =
           extractAffectedRowCount(
             await executor.delete(table).where(h.deleteFilter(eq(options.idColumn, id))),
-          ) > 0
-        );
+          ) > 0;
+        if (deleted)
+          for (const observer of observers)
+            if (observer.afterDelete) await observer.afterDelete(id, commitContext(executor));
+        return deleted;
       },
       deleteByIds(ids, delOpts) {
         return pgDeleteByIds(executor, table, options.idColumn, ids, {

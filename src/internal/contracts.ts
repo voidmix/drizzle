@@ -9,6 +9,7 @@ import type {
 import type { Simplify } from "type-fest";
 import type { CursorPage, OffsetPage } from "../core/pagination.js";
 import type { KeysetColumnSpec } from "../sql/cursor.js";
+import type { CommitContext } from "./effects.js";
 import type { WalkOptions, PruneOptions } from "./iteration.js";
 export type TableColumn<T extends Table> = T["_"]["columns"][keyof T["_"]["columns"]];
 export type TableKey<T extends Table> = keyof T["_"]["columns"] & string;
@@ -77,11 +78,19 @@ type Allowed<Row, Keys> = Keys extends readonly PropertyKey[]
   ? Simplify<Pick<Row, Extract<keyof Row, Keys[number]>>>
   : Row;
 type VersionOptions = DialectReadOptions & { expectedVersion?: number | undefined };
+export interface RepositoryObserver<T extends Table, Id> {
+  beforeInsert?: (row: InferInsertModel<T>) => InferInsertModel<T>;
+  afterInsert?: (row: InferSelectModel<T>, ctx: CommitContext) => void;
+  afterUpdate?: (row: InferSelectModel<T>, ctx: CommitContext) => void;
+  afterDelete?: (id: Id, ctx: CommitContext) => void;
+}
 export interface DialectRepositoryOptions<
   TTable extends Table,
   TIdColumn extends Column,
   TColumn extends Column,
 > {
+  hooks?: RepositoryObserver<TTable, TIdColumn["_"]["data"]>;
+  observers?: readonly RepositoryObserver<TTable, TIdColumn["_"]["data"]>[];
   writable?: WritePolicy<TTable> | undefined;
   versionColumn?: (TableColumn<NoInfer<TTable>> & Column & { _: { data: number } }) | undefined;
   idColumn: TIdColumn & TableColumn<NoInfer<TTable>>;

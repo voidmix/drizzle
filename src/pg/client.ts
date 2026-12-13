@@ -3,8 +3,9 @@ import type { DrizzlePgConfig, IndexColumn, PgColumn, PgTable } from "drizzle-or
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { migrate } from "drizzle-orm/postgres-js/migrator";
 import postgres, { type Options, type PostgresType, type Sql } from "postgres";
-import { normalizeDbError } from "../core/errors.js";
-import { withDbRetry, type DbRetryOptions } from "../core/retry.js";
+import type { CommitContext } from "../internal/effects.js";
+import { runTransaction, type PgTransactionOptions } from "./transaction.js";
+export type { PgTransactionOptions } from "./transaction.js";
 import type { WritePolicy } from "../internal/contracts.js";
 import { pgWithAdvisoryLock, type PgDatabaseHandle, type PgExecutor } from "./queries.js";
 import { createPgRepository, type PgRepository, type PgRepositoryOptions } from "./repository.js";
@@ -77,8 +78,8 @@ export interface PgClient<TRelations extends AnyRelations = EmptyRelations> {
   healthCheck(): Promise<{ ok: true; latencyMs: number }>;
   /** Executes a transaction with optional automatic retry on 40001/40P01 conflicts. */
   transaction<T>(
-    fn: (tx: PostgresJsTransactionHandle<TRelations>) => Promise<T>,
-    retryOptions?: DbRetryOptions,
+    fn: (tx: PostgresJsTransactionHandle<TRelations>, ctx: CommitContext) => Promise<T>,
+    retryOptions?: PgTransactionOptions,
   ): Promise<T>;
   /** Gracefully closes the underlying postgres.js pool. */
   close(timeoutSeconds?: number): Promise<void>;
@@ -168,16 +169,7 @@ export function createPgClient<TRelations extends AnyRelations = EmptyRelations>
       };
     },
     async transaction(fn, retryOptions) {
-      return withDbRetry(() => db.transaction(fn), {
-        ...retryOptions,
-        // A disconnect may happen after COMMIT. Only replay known rollbacks by default.
-        shouldRetry:
-          retryOptions?.shouldRetry ??
-          ((error) => {
-            const { code } = normalizeDbError(error);
-            return code === "SERIALIZATION_FAILURE" || code === "DEADLOCK";
-          }),
-      });
+      return runTransaction(db, fn, retryOptions);
     },
     async close(timeoutSeconds = 5) {
       await client.end({ timeout: timeoutSeconds });

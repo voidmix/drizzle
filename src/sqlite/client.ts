@@ -12,7 +12,7 @@ import type {
 } from "drizzle-orm/sqlite-core";
 import type { WritePolicy } from "../internal/contracts.js";
 import { configurePragmas } from "./pragmas.js";
-import type { SqliteTransactionClient } from "./queries.js";
+import type { SqliteTransactionClient, SyncResult } from "./queries.js";
 import {
   createSqliteRepository,
   type SqliteRepository,
@@ -87,6 +87,7 @@ export interface SqliteClient<
   /** Direct escape hatch to Node / Bun built-in `DatabaseSync` (for FTS5, PRAGMAs, custom SQL). */
   readonly raw: DatabaseSync;
   readonly path: string;
+  transaction<T>(fn: (ctx: { afterCommit(callback: () => undefined): void }) => SyncResult<T>): T;
   /** Creates a typed repository bound to this SQLite client. */
   repo<
     TTable extends SQLiteTable,
@@ -211,7 +212,7 @@ function initializeSqliteClient<TRelations extends AnyRelations>(
         ...(integrityOk !== undefined ? { integrityOk } : {}),
       };
     },
-    transaction: createTransaction(raw),
+    transaction: createTransaction(raw, db),
     healthCheck() {
       const started = performance.now();
       raw.prepare("SELECT 1").get();

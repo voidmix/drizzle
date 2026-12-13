@@ -3,6 +3,7 @@ import { isRetryableDbError } from "./errors.js";
 
 export interface DbRetryOptions {
   /** Maximum attempts including the initial try (default: 3). */
+  onRetry?: (event: { attempt: number; delayMs: number; error: unknown }) => void;
   maxAttempts?: number | undefined;
   /** Initial backoff delay in milliseconds (default: 40). */
   baseDelayMs?: number | undefined;
@@ -41,7 +42,9 @@ export async function withDbRetry<T>(
       }
       const exp = Math.min(maxDelayMs, baseDelayMs * 2 ** (attempt - 1));
       const jitter = Math.floor(Math.random() * Math.max(1, Math.floor(exp * 0.25)));
-      await sleep(Math.min(maxDelayMs, exp + jitter));
+      const delayMs = Math.min(maxDelayMs, exp + jitter);
+      options.onRetry?.({ attempt, delayMs, error });
+      await sleep(delayMs);
     }
   }
 }

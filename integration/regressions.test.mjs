@@ -258,14 +258,59 @@ test("PG – default migration lock must work with maxConnections=1", async (t) 
         /timeout/,
       );
       assert.equal(attempts, 1);
+      const committed = [];
+      const retries = [];
       let conflicts = 0;
       await client.transaction(
-        async () => {
+        async (tx, ctx) => {
+          const attempt = conflicts;
+          ctx.afterCommit(() => committed.push(attempt));
+          const [settings] = await tx.execute(
+            sql`select current_setting('transaction_isolation') as level,current_setting('lock_timeout') as wait`,
+          );
+          assert.equal(settings.level, "serializable");
+          assert.equal(settings.wait, "50ms");
           if (++conflicts === 1) throw Object.assign(new Error("retry"), { code: "40001" });
         },
-        { baseDelayMs: 1 },
+        {
+          baseDelayMs: 1,
+          lockTimeoutMs: 50,
+          statementTimeoutMs: 1000,
+          isolationLevel: "serializable",
+          onRetry: ({ attempt }) => retries.push(attempt),
+        },
       );
       assert.equal(conflicts, 2);
+      assert.deepEqual(retries, [1]);
+      assert.deepEqual(committed, [1]);
+      let runs = 0;
+      await assert.rejects(
+        client.transaction(
+          async (tx, ctx) => {
+            runs++;
+            ctx.afterCommit(() => {
+              throw Error("observer");
+            });
+          },
+          { shouldRetry: () => true },
+        ),
+        /committed/,
+      );
+      assert.equal(runs, 1);
+      const demo = pgTable("demo", { id: pgInt().primaryKey(), score: pgInt() });
+      const observed = client.repo(demo, {
+        idColumn: demo.id,
+        hooks: {
+          afterInsert(row, ctx) {
+            ctx.afterCommit(() => committed.push(row.id));
+          },
+        },
+      });
+      await client.transaction(async (tx) => {
+        await observed.withTx(tx).insert({ id: 2, score: 0 });
+        assert.deepEqual(committed, [1]);
+      });
+      assert.deepEqual(committed, [1, 2]);
     } finally {
       clearTimeout(timer);
       await Promise.all([client.close(0), other.close(0)]);
@@ -402,4 +447,45 @@ test("loader – concurrency limit spans multiple batches without changing order
     [4, 5],
   ]);
   assert.equal(peak, 2);
+});
+
+test("SQLite savepoints isolate afterCommit callbacks and observers", (t) => {
+  const { client } = fixture(t);
+  const seen = [];
+  const repo = client.repo(items, {
+    idColumn: items.id,
+    hooks: {
+      beforeInsert: (row) => ({ ...row, score: 2 }),
+      afterInsert(row, ctx) {
+        ctx.afterCommit(() => seen.push(row.id));
+      },
+    },
+  });
+  client.transaction((ctx) => {
+    ctx.afterCommit(() => seen.push(0));
+    assert.equal(repo.insert({ id: 1 }).score, 2);
+    assert.throws(
+      () =>
+        client.transaction(() => {
+          repo.insert({ id: 2 });
+          throw Error("undo");
+        }),
+      /undo/,
+    );
+    client.transaction(() => repo.insert({ id: 3 }));
+    assert.deepEqual(seen, []);
+  });
+  assert.deepEqual(seen, [0, 1, 3]);
+  assert.throws(
+    () =>
+      client.transaction((ctx) => {
+        ctx.afterCommit(() => {
+          throw Error("post");
+        });
+        repo.insert({ id: 4 });
+      }),
+    /committed/,
+  );
+  assert.equal(repo.count(), 3);
+  assert.deepEqual(seen, [0, 1, 3, 4]);
 });

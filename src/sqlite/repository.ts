@@ -9,6 +9,7 @@ import {
   type DialectRepositoryMethods,
   type DialectRepositoryOptions,
 } from "../internal/contracts.js";
+import { commitContext } from "../internal/effects.js";
 import {
   applyRepoExtensions,
   requireFound,
@@ -85,6 +86,7 @@ export function createSqliteRepository<
     extensions: ReadonlyArray<(base: never) => Record<string, unknown>>,
     view: RepoView = {},
   ): SqliteRepository<TTable, TId> & TExtra {
+    const observers = [...(options.hooks ? [options.hooks] : []), ...(options.observers ?? [])];
     const h = createRepoHelpers(table, options, "createSqliteRepository", view);
     const base: SqliteRepository<TTable, TId> = {
       client,
@@ -266,11 +268,17 @@ export function createSqliteRepository<
         });
       },
       insert(row) {
+        h.policy.validate(row, "insert");
+        for (const observer of observers)
+          if (observer.beforeInsert) row = runSync(observer.beforeInsert, row);
         const rows = client.db
           .insert(table)
           .values(h.stampInsert(row as Record<string, unknown>) as never)
           .returning()
           .all() as unknown as TSelect[];
+        for (const observer of observers)
+          if (observer.afterInsert)
+            runSync(observer.afterInsert, rows[0]!, commitContext(client.db));
         return rows[0]!;
       },
       batchInsert: (rows, batchOpts) =>
@@ -301,6 +309,10 @@ export function createSqliteRepository<
           .returning()
           .all() as unknown as TSelect[];
         if (!rows[0] && readOpts?.expectedVersion !== undefined) throw new DbOptimisticLockError();
+        if (rows[0])
+          for (const observer of observers)
+            if (observer.afterUpdate)
+              runSync(observer.afterUpdate, rows[0], commitContext(client.db));
         return rows[0] ?? null;
       },
       updateByIdOrThrow: (id, patch, readOpts) =>
@@ -312,14 +324,17 @@ export function createSqliteRepository<
         return sqliteUpdateMany(client, table, h.buildUpdateManyOpts(updateOpts) as never) as never;
       },
       deleteById(id) {
-        return (
+        const deleted =
           extractAffectedRowCount(
             client.db
               .delete(table)
               .where(h.deleteFilter(eq(options.idColumn, id)))
               .run(),
-          ) > 0
-        );
+          ) > 0;
+        if (deleted)
+          for (const observer of observers)
+            if (observer.afterDelete) runSync(observer.afterDelete, id, commitContext(client.db));
+        return deleted;
       },
       deleteByIds(ids, delOpts) {
         return sqliteDeleteByIds(client, table, options.idColumn, ids, {
